@@ -1,0 +1,141 @@
+# Architecture
+
+## Style: modular monolith
+
+Memreda ships as one deployable backend process plus one static frontend.
+Modules are isolated by code boundaries and by database schema, not by network
+calls. Do not introduce a separate service unless there is a documented, measured
+technical requirement, such as a workload that needs different scaling, a
+different runtime, or a different failure domain. Record the reason in an ADR
+under `docs/adr/`.
+
+Reasons for this choice:
+- The team and the product are early, so one deployable keeps operations,
+  debugging, and transactions simple.
+- Ingestion commit, approval, and ledger writes need transactional consistency,
+  and that is much easier inside one process with one database.
+- Strict module boundaries still let us extract a module later. Long-running
+  quantitative jobs are the most likely candidate.
+
+## Stack
+
+| Concern | Choice |
+|---|---|
+| Backend | Python 3.12, FastAPI, Pydantic v2 |
+| Persistence | PostgreSQL 16, SQLAlchemy 2.x Core (no ORM identity map in domain code), Alembic migrations, psycopg 3 |
+| Quant | NumPy, pandas, SciPy |
+| Forecasting | StatsForecast or statsmodels; the choice follows an evaluation spec |
+| Optimization | Google OR-Tools |
+| Frontend | React, TypeScript (strict), Vite |
+| Testing | pytest, Hypothesis, Vitest, Playwright |
+| Package mgmt | `uv` (backend), `pnpm` (frontend) |
+| Deployment | AWS. Target components are TBD (see risks): likely ECS Fargate, RDS PostgreSQL, S3, Secrets Manager |
+
+## Modules and boundaries
+
+```
+                 ┌────────────┐
+                 │  catalog   │  stores, products, aliases, units, suppliers
+                 └─────▲──────┘
+                       │
+┌───────────┐   ┌──────┴─────┐   ┌─────────────┐   ┌────────────┐
+│ ingestion ├──►│observations│◄──┤ forecasting ├──►│ evaluation │
+└───────────┘   │ (read API) │   └──────┬──────┘   └────────────┘
+                └────────────┘          │
+                                 ┌──────▼──────┐   ┌──────────────┐
+                                 │ simulation  ├──►│ optimization │
+                                 └─────────────┘   └──────┬───────┘
+                                                          │
+                                                 ┌────────▼────────┐
+                                                 │ recommendation  │ (approval boundary)
+                                                 └────────┬────────┘
+                                                          │
+                                                   ┌──────▼─────┐
+                                                   │   ledger   │
+                                                   └────────────┘
+```
+
+| Module | Owns | Must not |
+|---|---|---|
+| `core` | Shared kernel: IDs, `Clock`, `Quantity`, `Money`, error types, tenancy context | Contain business rules of any module |
+| `catalog` | Stores, products, SKU aliases, units of measure, suppliers, supplier-product terms | Hold observations |
+| `ingestion` | Source files, import batches, mapping profiles, raw rows, row issues, canonical observations (sales, inventory snapshots) | Estimate, impute, or forecast anything |
+| `forecasting` | Forecast runs, model configs, forecast distributions | Read data beyond its `as_of` cutoff; write observations |
+| `evaluation` | Backtests, metrics, calibration diagnostics | Train on data after a forecast origin |
+| `simulation` | Inventory simulation runs and outcome distributions | Mutate forecasts or observations |
+| `optimization` | Replenishment problems, constraint sets, solutions | Approve or execute orders |
+| `recommendation` | Recommendations, explanations, approval workflow | Approve without a human actor |
+| `ledger` | Append-only, hash-chained decision records and replay | UPDATE or DELETE entries |
+
+### Dependency rules
+
+- A module depends only on modules **above it** in the diagram, plus `core`.
+- Cross-module calls go through the target module's public `api.py` (service
+  functions and Pydantic DTOs). Importing another module's `domain`,
+  `persistence`, or tables is forbidden.
+- Each module owns one PostgreSQL schema of the same name. A module does not
+  read or write another module's schema directly.
+- These rules are enforced by `import-linter` contracts that run in CI.
+
+### Layout inside a module
+
+```
+memreda/<module>/
+  api.py          # public service interface + DTOs (the only importable surface)
+  domain/         # pure types and rules; no I/O, no framework imports
+  services/       # use-case orchestration; depends on ports
+  persistence/    # SQLAlchemy Core tables + repositories (adapters)
+  http/           # FastAPI routers; translate HTTP <-> api.py
+```
+
+The `domain/` code must be pure and deterministic. Time, randomness, storage,
+and I/O are injected through ports: `Clock`, `RandomSource` (seeded),
+`ObjectStore`, and repositories.
+
+## Repository structure (target)
+
+```
+memreda/
+  .kiro/steering/            # this guidance
+  .kiro/specs/<feature>/     # requirements.md, design.md, tasks.md
+  backend/
+    pyproject.toml
+    alembic.ini
+    migrations/
+    src/memreda/
+      app.py                 # FastAPI app factory
+      core/ catalog/ ingestion/ forecasting/ evaluation/
+      simulation/ optimization/ recommendation/ ledger/
+    tests/
+      unit/ property/ integration/ acceptance/
+      fixtures/synthetic/    # generated, labelled synthetic data only
+  frontend/
+    package.json  vite.config.ts  src/  tests/  e2e/
+  docs/adr/
+  docker-compose.yml         # local PostgreSQL only
+  Makefile                   # canonical verify commands
+```
+
+## Cross-cutting conventions
+
+- **Time:** store all timestamps as `timestamptz` in UTC. A *business date* is
+  a `date` in the store's local timezone. Never use naive datetimes. Read time
+  only through an injected `Clock`.
+- **Bitemporality:** observations carry a valid time (`business_date` /
+  `observed_at`) and a knowledge time (`recorded_at`, the commit time of the
+  batch that introduced them). Quantitative modules read observations as of a
+  knowledge time.
+- **Money:** integer minor units (kobo) plus a currency code. Never use floats
+  for money.
+- **Quantities:** `Decimal` plus a unit of measure. Convert to floats only
+  inside numerical kernels, never in storage.
+- **IDs:** UUIDs generated by the application.
+- **Errors over HTTP:** RFC 9457 `application/problem+json` with a stable
+  machine-readable `code`.
+- **API versioning:** path prefix `/api/v1`.
+- **Reproducibility metadata** is attached to every quantitative run: code
+  version (git SHA), dependency lock hash, config hash, input data as-of time
+  and batch IDs, and random seed.
+- **Determinism:** quantitative code takes an explicit seed. OR-Tools solvers
+  run with parameters that make them deterministic (for example a fixed seed
+  and a single worker for CP-SAT) when a reproducible result is required.

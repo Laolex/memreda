@@ -1,0 +1,32 @@
+# Local development database only. Credentials come from .env (see .env.example).
+name: memreda
+
+services:
+  postgres:
+    image: postgres:16.15-bookworm
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env (run make env)}
+      POSTGRES_DB: postgres
+      MEMREDA_DB_NAME: ${MEMREDA_DB_NAME:-memreda}
+      MEMREDA_DB_APP_USER: ${MEMREDA_DB_APP_USER:-memreda_app}
+      MEMREDA_DB_APP_PASSWORD: ${MEMREDA_DB_APP_PASSWORD:?set in .env}
+      MEMREDA_DB_MIGRATOR_USER: ${MEMREDA_DB_MIGRATOR_USER:-memreda_migrator}
+      MEMREDA_DB_MIGRATOR_PASSWORD: ${MEMREDA_DB_MIGRATOR_PASSWORD:?set in .env}
+    ports:
+      # Bound to loopback only. 55432 avoids clashing with a host PostgreSQL on 5432.
+      - "127.0.0.1:${MEMREDA_DB_PORT:-55432}:5432"
+    volumes:
+      - memreda-pgdata:/var/lib/postgresql/data
+      - ./docker/postgres/initdb:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      # TCP check: during first-run init the server listens on the Unix socket only,
+      # so this succeeds only after the init scripts have finished.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d postgres"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+      start_period: 5s
+
+volumes:
+  memreda-pgdata:

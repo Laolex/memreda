@@ -1,0 +1,102 @@
+# Mathematical and Operational Invariants
+
+Each invariant must be enforced in code and checked by at least one test.
+Property-based tests (Hypothesis) are preferred. A quantitative module may not
+be implemented until its invariants are listed here and reviewed. IDs are
+stable; do not renumber them.
+
+## Data and provenance (I-D)
+
+- **I-D1 Source immutability.** A stored SourceFile's bytes and its
+  `content_sha256` never change. Re-hashing the stored bytes reproduces the hash.
+- **I-D2 Raw preservation.** Every RawRow's original cell text can be
+  retrieved exactly. Canonical values never replace raw values.
+- **I-D3 Traceability.** Every canonical observation references exactly one
+  RawRow, or for `derived` values a non-empty set of RawRows. Following the
+  reference leads to the SourceFile.
+- **I-D4 No fabrication.** Ingestion never creates an observation for a
+  (store, product, period) that has no supporting source row. The count of
+  observations from a batch is at most the count of accepted rows.
+- **I-D5 Missing ≠ zero.** A zero is reported only for an explicit zero row
+  or a date inside a CoverageRecord. Any other absence is reported as `missing`.
+- **I-D6 Provenance separation.** Tables in the `ingestion` schema contain only
+  `observed` or `derived` values. Estimated values live in other schemas.
+- **I-D7 Idempotency.** Importing the same file bytes with the same profile
+  version for the same tenant and store again creates no new observations.
+- **I-D8 Unit conversion exactness.** `base_qty = source_qty × factor`, done in
+  `Decimal` with no rounding. A conversion composed with its inverse returns
+  the original quantity exactly.
+- **I-D9 Non-negativity.** Sold quantity ≥ 0 and on-hand quantity ≥ 0 in
+  canonical observations. Returns are a separate signed type (not in the first
+  spec) and are never netted silently into sales.
+- **I-D10 Conservation through aggregation.** Summing derived daily totals
+  over a period equals summing the underlying observed rows over the same
+  period exactly.
+- **I-D11 Bitemporal monotonicity.** Any query of observations "as known at
+  time K" returns only rows with `recorded_at ≤ K`. The answer for a fixed K
+  never changes after later imports.
+
+## Forecasting (I-F)
+
+- **I-F1 No leakage.** A forecast with origin `t` and knowledge cutoff `K` uses
+  only observations with `business_date ≤ t` **and** `recorded_at ≤ K`, and
+  only features known at `t`. The test: perturbing any observation after the
+  cutoff leaves the forecast bitwise unchanged.
+- **I-F2 Quantile monotonicity.** For quantile levels `p1 < p2`, `Q(p1) ≤ Q(p2)`.
+- **I-F3 Support.** All demand quantiles are ≥ 0.
+- **I-F4 Determinism.** The same inputs, config, code version, and seed produce
+  identical outputs.
+- **I-F5 Explicit uncertainty.** Every stored forecast has a full quantile set.
+  A point forecast cannot be stored without its distribution.
+
+## Evaluation (I-E)
+
+- **I-E1 Rolling origin.** In backtests, each fold's training window ends
+  strictly before its evaluation window starts. Folds are ordered in time and
+  never shuffled.
+- **I-E2 Metric correctness.** Pinball loss ≥ 0 and is 0 only when the
+  forecast is perfect. CRPS ≥ 0. Empirical interval coverage is in [0, 1].
+- **I-E3 Missing actuals.** Periods with `missing` actuals are excluded from
+  metrics and counted. They are never scored as zero.
+- **I-E4 Censoring.** Periods flagged as censored are reported separately from
+  uncensored periods.
+
+## Simulation (I-S)
+
+- **I-S1 Stock balance.** For every simulated period:
+  `on_hand_end = on_hand_start + received − fulfilled − wasted`, and
+  `fulfilled = min(demand, on_hand_start + received)` (or as defined by the
+  chosen fulfilment policy).
+- **I-S2 Bounds.** `0 ≤ fulfilled ≤ demand`. `on_hand ≥ 0` unless backorders are
+  explicitly modelled. `0 ≤ fill_rate ≤ 1`.
+- **I-S3 Seeded reproducibility.** The same seed produces the same paths.
+- **I-S4 Convergence reporting.** Each simulated metric is reported with a
+  Monte Carlo standard error or interval.
+
+## Optimization (I-O)
+
+- **I-O1 Feasibility.** Every returned solution satisfies every constraint in
+  its ConstraintSet. A test verifies this independently of the solver.
+- **I-O2 Explicit constraints.** Each constraint is a named, serializable
+  object with a pure `is_satisfied(solution) -> bool` and `slack(solution)`.
+  No constraint may exist only inside solver code.
+- **I-O3 Integrality and packs.** Order quantities are non-negative integers in
+  pack units. Base quantity equals packs times pack size.
+- **I-O4 Infeasibility is a result.** An infeasible problem returns status
+  `infeasible` with diagnostic information. It is never relaxed silently.
+- **I-O5 Budget.** `Σ cost_i × qty_i ≤ budget` in integer minor units.
+
+## Recommendation and ledger (I-L)
+
+- **I-L1 Approval boundary.** A Recommendation reaches an approved state only
+  through a Decision whose actor is an authenticated human user. No system
+  actor may approve.
+- **I-L2 Advisory.** No module calls an external ordering or purchasing API.
+- **I-L3 Append-only.** Ledger rows are never updated or deleted. The database
+  role used by the application has no UPDATE or DELETE privilege on the ledger.
+- **I-L4 Hash chain.** `entry_hash = SHA-256(prev_hash ‖ canonical_json(payload))`.
+  Verifying the chain from genesis detects any modification.
+- **I-L5 Replayability.** A ledger entry references input batch IDs, the
+  knowledge cutoff, config hashes, code version, and seeds. Together these are
+  sufficient to recompute the recommendation within a documented tolerance
+  (exact for deterministic stages).

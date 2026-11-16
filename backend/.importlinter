@@ -1,0 +1,117 @@
+# Module boundary contracts. Source of truth: .kiro/steering/architecture.md
+# ("Dependency rules"). Run with `make lint` or `uv run lint-imports`.
+
+[importlinter]
+root_package = memreda
+include_external_packages = False
+
+[importlinter:contract:module-layers]
+name = A module depends only on modules upstream of it, plus core
+type = layers
+# Higher layers may import lower layers, never the reverse.
+# "|" marks independent siblings that must not import each other.
+layers =
+    memreda.ledger
+    memreda.recommendation
+    memreda.optimization
+    memreda.simulation | memreda.evaluation
+    memreda.forecasting
+    memreda.ingestion
+    memreda.catalog
+    memreda.core
+
+[importlinter:contract:catalog-public-api]
+name = Other modules use memreda.catalog only through memreda.catalog.api
+type = protected
+protected_modules =
+    memreda.catalog.*
+allowed_importers =
+    memreda.catalog
+    memreda.app
+ignore_imports =
+    memreda.** -> memreda.catalog.api
+unmatched_ignore_imports_alerting = none
+
+[importlinter:contract:ingestion-public-api]
+name = Other modules use memreda.ingestion only through memreda.ingestion.api
+type = protected
+protected_modules =
+    memreda.ingestion.*
+allowed_importers =
+    memreda.ingestion
+    memreda.app
+ignore_imports =
+    memreda.** -> memreda.ingestion.api
+unmatched_ignore_imports_alerting = none
+
+[importlinter:contract:forecasting-public-api]
+name = Other modules use memreda.forecasting only through memreda.forecasting.api
+type = protected
+protected_modules =
+    memreda.forecasting.*
+allowed_importers =
+    memreda.forecasting
+    memreda.app
+ignore_imports =
+    memreda.** -> memreda.forecasting.api
+unmatched_ignore_imports_alerting = none
+
+[importlinter:contract:evaluation-public-api]
+name = Other modules use memreda.evaluation only through memreda.evaluation.api
+type = protected
+protected_modules =
+    memreda.evaluation.*
+allowed_importers =
+    memreda.evaluation
+    memreda.app
+ignore_imports =
+    memreda.** -> memreda.evaluation.api
+unmatched_ignore_imports_alerting = none
+
+[importlinter:contract:simulation-public-api]
+name = Other modules use memreda.simulation only through memreda.simulation.api
+type = protected
+protected_modules =
+    memreda.simulation.*
+allowed_importers =
+    memreda.simulation
+    memreda.app
+ignore_imports =
+    memreda.** -> memreda.simulation.api
+unmatched_ignore_imports_alerting = none
+
+[importlinter:contract:optimization-public-api]
+name = Other modules use memreda.optimization only through memreda.optimization.api
+type = protected
+protected_modules =
+    memreda.optimization.*
+allowed_importers =
+    memreda.optimization
+    memreda.app
+ignore_imports =
+    memreda.** -> memreda.optimization.api
+unmatched_ignore_imports_alerting = none
+
+[importlinter:contract:recommendation-public-api]
+name = Other modules use memreda.recommendation only through memreda.recommendation.api
+type = protected
+protected_modules =
+    memreda.recommendation.*
+allowed_importers =
+    memreda.recommendation
+    memreda.app
+ignore_imports =
+    memreda.** -> memreda.recommendation.api
+unmatched_ignore_imports_alerting = none
+
+[importlinter:contract:ledger-public-api]
+name = Other modules use memreda.ledger only through memreda.ledger.api
+type = protected
+protected_modules =
+    memreda.ledger.*
+allowed_importers =
+    memreda.ledger
+    memreda.app
+ignore_imports =
+    memreda.** -> memreda.ledger.api
+unmatched_ignore_imports_alerting = none
