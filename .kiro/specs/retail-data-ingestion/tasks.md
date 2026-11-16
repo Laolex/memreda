@@ -26,7 +26,7 @@ before task 1 installs anything.
     The foundation assignment also delivered parts of tasks 2 and 3; those
     parts are marked *(done in foundation)* below.
 
-- [ ] 2. Core kernel
+- [x] 2. Core kernel
   - `Clock` protocol with `SystemClock` and `FixedClock`; aware-UTC guard.
   - `core.decimal`: a Decimal context (prec 38) and `parse_strict_decimal`
     helpers shared by modules.
@@ -45,6 +45,10 @@ before task 1 installs anything.
     `MEMREDA_ENV=prod`.
   - **Verify:** `make test-unit`
   - _Requirements: 9.1, F9.1_ · Depends on: 1
+  - **Done (implementation task 02).** `core.tenancy` became `core.identity`
+    (`Actor`, `Role`, `ActorKind`); `core.auth` holds the authenticators and
+    FastAPI dependencies. A framework-free `core.errors` now holds
+    `DomainError`. See ADR 0001 and ADR 0002.
 
 - [ ] 3. Database foundation
   - Alembic setup. Migration 0001 creates the `core`, `catalog`, and
@@ -53,8 +57,10 @@ before task 1 installs anything.
     container init script, not by migration 0001: roles are cluster-wide and
     carry passwords, which must not live in migrations. Deployed environments
     need an equivalent provisioning step; see risks.)*
-  - Still to do: `core.tenant`, and an RLS helper that sets `app.tenant_id`
-    per transaction (next migration).
+  - RLS helper: done in implementation task 02. `SqlUnitOfWork` sets
+    `app.tenant_id` per transaction, and migration 0002 adds the first RLS
+    policies and default privileges (ADR 0002).
+  - Still to do: `core.tenant` (and a foreign key from tenant tables to it).
   - Test fixtures: a migrated database per session, and a transaction rollback
     per test. *(done in foundation)*
   - **Tests:** upgrade head → downgrade base → upgrade head on an empty database;
@@ -134,7 +140,7 @@ before task 1 installs anything.
     and active keys, run `validate_rows`, store issues for run n, and transition
     the state. `GET /import-batches/{id}/issues` with pagination.
   - Measure the duration for a synthetic 500k-row file and record the result in
-    `docs/adr/0001-sync-validation.md` (decision D-3). Do not claim performance
+    a new ADR under `docs/adr/` (decision D-3). Do not claim performance
     without this measurement.
   - **Tests:** R4.1, 4.9, and 4.10 (re-validation after adding an alias
     resolves `unknown_product`); 4.11 (no observations after validation);

@@ -100,9 +100,18 @@ possibly censored.
   quantiles, simulated outcomes, binding constraints, data-quality caveats).
   States: `proposed → approved | rejected | modified_and_approved | expired`.
 - **Decision**: a human user's action on a recommendation, with the user's
-  identity, timestamp, optional reason, and final quantities.
+  identity, timestamp, optional reason, and final quantities. It records the
+  `recommendation_version` the user reviewed and a client-supplied
+  `idempotency_key`; a retry with the same key returns the original decision.
+  Actions so far: `approve`, `reject` (`modify_and_approve` comes with order
+  quantities).
+- **Actor**: the authenticated principal making a request: `subject`,
+  `tenant_id`, `kind` (`human` or `service`), `roles`, `auth_method`. There is
+  no anonymous or default actor. Only a `human` actor with role `approver` may
+  decide. Service actors cannot hold `approver`.
 - **LedgerEntry**: an append-only record containing `sequence`, `prev_hash`,
-  `entry_hash`, `payload` (canonical JSON), and `payload_type`. It references,
+  `entry_hash`, `payload` (canonical JSON), `payload_type`, `subject_id` (the
+  ID of the thing recorded, such as a decision), and `recorded_at`. It references,
   by ID and content hash, everything needed to replay the decision.
 
 ## Naming rules

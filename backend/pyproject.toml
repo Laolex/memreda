@@ -51,9 +51,12 @@ src = ["src", "tests"]
 
 [tool.ruff.lint]
 select = ["E", "W", "F", "I", "B", "UP", "N", "S", "SIM", "RUF", "PT", "DTZ"]
+# N818: domain errors are named for the condition (RecommendationExpired), and
+# every one subclasses DomainError, so an "Error" suffix adds nothing.
+ignore = ["N818"]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S101", "S603", "S607"]
+"tests/**" = ["S101", "S105", "S106", "S603", "S607"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["memreda"]

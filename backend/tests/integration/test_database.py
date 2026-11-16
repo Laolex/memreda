@@ -13,7 +13,7 @@ from sqlalchemy.exc import ProgrammingError
 from memreda.app import create_app
 from memreda.core.config import Settings
 
-MODULE_SCHEMAS = ["core", "catalog", "ingestion"]
+MODULE_SCHEMAS = ["core", "catalog", "ingestion", "recommendation", "ledger"]
 
 
 def test_server_is_postgresql_16(app_conn: Connection) -> None:

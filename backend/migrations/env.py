@@ -9,7 +9,7 @@ from __future__ import annotations
 from logging.config import fileConfig
 
 from alembic import context
-from sqlalchemy import create_engine, pool
+from sqlalchemy import Connection, create_engine, pool, text
 
 from memreda.core.config import Settings
 
@@ -38,10 +38,33 @@ def run_migrations_offline() -> None:
         context.run_migrations()
 
 
+def ensure_migrator_identity(connection: Connection) -> None:
+    """Refuse to migrate unless connected as the database-owning migrator role.
+
+    Prevents running DDL as the application role (which must never own
+    objects) or as a superuser (which would own objects nobody else can manage).
+    """
+    row = connection.execute(
+        text(
+            "SELECT current_user AS role, r.rolsuper AS is_superuser,"
+            " pg_get_userbyid(d.datdba) AS db_owner"
+            " FROM pg_roles r, pg_database d"
+            " WHERE r.rolname = current_user AND d.datname = current_database()"
+        )
+    ).one()
+    if row.is_superuser or row.role != settings.db_migrator_user or row.db_owner != row.role:
+        raise RuntimeError(
+            f"migrations must run as the database owner {settings.db_migrator_user!r} "
+            f"(non-superuser); connected as {row.role!r}"
+        )
+
+
 def run_migrations_online() -> None:
     engine = create_engine(settings.database_url("migrator"), poolclass=pool.NullPool)
     try:
         with engine.connect() as connection:
+            ensure_migrator_identity(connection)
+            connection.commit()
             context.configure(
                 connection=connection,
                 target_metadata=target_metadata,

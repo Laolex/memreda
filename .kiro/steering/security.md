@@ -32,7 +32,15 @@
 ## Authentication and authorization
 
 - Every API route requires authentication except health checks. The identity
-  provider is not decided yet (Amazon Cognito is a candidate).
+  provider is not decided yet (Amazon Cognito is a candidate). Until it is,
+  production rejects every request to a protected route with 401.
+- **Development authentication** (`MEMREDA_DEV_AUTH_ENABLED`): HMAC-SHA256
+  signed tokens (`Authorization: Dev <token>`) with explicit `sub`,
+  `tenant_id`, `kind`, `roles`, and `exp`. The secret
+  (`MEMREDA_DEV_AUTH_SECRET`, at least 32 characters) comes from the
+  environment. Settings validation refuses to start when it is enabled with
+  `MEMREDA_ENV=prod`, and the authenticator refuses construction outside
+  `dev`/`test`. Mint tokens with `python -m memreda.devtoken`.
 - Roles (initial): `viewer`, `analyst` (upload, map, commit), `approver`
   (approve or reject recommendations), and `admin`.
 - Approval actions require the `approver` role and record the user's identity
@@ -41,7 +49,13 @@
 ## Database privileges
 
 - The application role has least privilege. It has no DDL at runtime;
-  migrations run under a separate role.
+  migrations run under a separate role, and `migrations/env.py` refuses to run
+  as any role other than the non-superuser database owner.
+- Default privileges give the application role `SELECT` on new tables and
+  `USAGE, SELECT` on new sequences in module schemas. Write privileges are
+  granted per table in migrations (ADR 0002).
+- Row-Level Security policies key on the transaction-local setting
+  `app.tenant_id`, set by the unit of work. Unset means no rows.
 - On the `ledger` schema the application role has INSERT and SELECT only.
 - The raw rows and source files tables are insert-only for the application role.
 

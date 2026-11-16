@@ -29,6 +29,8 @@ class Settings(BaseSettings):
     # Secure default: an unconfigured process behaves as production.
     env: Environment = "prod"
     dev_auth_enabled: bool = False
+    # HMAC key for development tokens. Required (>= 32 chars) when dev auth is on.
+    dev_auth_secret: SecretStr | None = None
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
 
     db_host: str = Field(default="127.0.0.1", min_length=1)
@@ -40,6 +42,9 @@ class Settings(BaseSettings):
     db_migrator_password: SecretStr | None = None
     db_pool_size: int = Field(default=5, ge=1, le=100)
     db_connect_timeout_seconds: int = Field(default=5, ge=1, le=60)
+    # Per-transaction limits for unit-of-work transactions (SET LOCAL).
+    db_lock_timeout_ms: int = Field(default=5_000, ge=1, le=600_000)
+    db_statement_timeout_ms: int = Field(default=30_000, ge=1, le=3_600_000)
 
     @model_validator(mode="after")
     def _dev_auth_only_outside_prod(self) -> Self:
@@ -47,6 +52,10 @@ class Settings(BaseSettings):
             raise ValueError(
                 "MEMREDA_DEV_AUTH_ENABLED=true is only allowed when MEMREDA_ENV is dev or test"
             )
+        if self.dev_auth_enabled and (
+            self.dev_auth_secret is None or len(self.dev_auth_secret.get_secret_value()) < 32
+        ):
+            raise ValueError("MEMREDA_DEV_AUTH_SECRET of at least 32 characters is required")
         return self
 
     @model_validator(mode="after")

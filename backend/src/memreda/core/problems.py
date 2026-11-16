@@ -17,6 +17,10 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from memreda.core.errors import DomainError
+
+__all__ = ["DomainError", "install_problem_handlers", "problem_response"]
+
 PROBLEM_MEDIA_TYPE = "application/problem+json"
 CORRELATION_HEADER = "X-Correlation-ID"
 
@@ -35,25 +39,6 @@ _HTTP_CODES: dict[int, str] = {
 }
 
 
-class DomainError(Exception):
-    """An expected failure with a stable machine-readable code."""
-
-    def __init__(
-        self,
-        code: str,
-        status: int,
-        title: str,
-        detail: str | None = None,
-        **extensions: Any,
-    ) -> None:
-        super().__init__(code)
-        self.code = code
-        self.status = status
-        self.title = title
-        self.detail = detail
-        self.extensions = extensions
-
-
 def correlation_id(request: Request) -> str:
     value = request.scope.get("state", {}).get("correlation_id")
     return value if isinstance(value, str) else str(uuid.uuid4())
@@ -67,6 +52,7 @@ def problem_response(
     title: str,
     detail: str | None = None,
     extensions: dict[str, Any] | None = None,
+    headers: dict[str, str] | None = None,
 ) -> JSONResponse:
     cid = correlation_id(request)
     body: dict[str, Any] = {
@@ -82,7 +68,10 @@ def problem_response(
     for key, value in (extensions or {}).items():
         body.setdefault(key, value)  # extensions never override standard members
     return JSONResponse(
-        body, status_code=status, media_type=PROBLEM_MEDIA_TYPE, headers={CORRELATION_HEADER: cid}
+        body,
+        status_code=status,
+        media_type=PROBLEM_MEDIA_TYPE,
+        headers={**(headers or {}), CORRELATION_HEADER: cid},
     )
 
 
@@ -123,6 +112,7 @@ async def _domain_error(request: Request, exc: Exception) -> JSONResponse:
         title=exc.title,
         detail=exc.detail,
         extensions=exc.extensions,
+        headers=exc.headers,
     )
 
 

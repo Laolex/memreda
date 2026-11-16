@@ -67,15 +67,46 @@ Reasons for this choice:
 | `recommendation` | Recommendations, explanations, approval workflow | Approve without a human actor |
 | `ledger` | Append-only, hash-chained decision records and replay | UPDATE or DELETE entries |
 
+### Application layer (ADR 0001)
+
+Above the modules sits `memreda.application`: use cases that coordinate
+several modules inside one **unit of work** (one database transaction).
+`recommendation` and `ledger` never import each other; the approval use case
+writes the decision and its ledger entry in the same transaction. Above that,
+`memreda.web` holds HTTP adapters for use cases, and `memreda.app` is the
+composition root that wires persistence adapters into the application layer.
+
+```
+memreda.app → memreda.web → memreda.application → modules → memreda.core
+```
+
+The application layer imports module `api.py` files and the pure parts of
+`core` only (`clock`, `errors`, `identity`, `decimal`), never frameworks,
+database libraries, or adapters.
+
 ### Dependency rules
 
 - A module depends only on modules **above it** in the diagram, plus `core`.
+  Exception, by ADR 0001: `recommendation` and `ledger` are independent
+  siblings; neither imports the other.
+- Module `domain/` packages import no FastAPI, Starlette, SQLAlchemy, database
+  drivers, Alembic, HTTP clients, settings, or adapter packages, directly or
+  indirectly. Pydantic is allowed. `core.clock`, `core.errors`,
+  `core.identity`, and `core.decimal` are the pure kernel.
 - Cross-module calls go through the target module's public `api.py` (service
   functions and Pydantic DTOs). Importing another module's `domain`,
   `persistence`, or tables is forbidden.
 - Each module owns one PostgreSQL schema of the same name. A module does not
   read or write another module's schema directly.
-- These rules are enforced by `import-linter` contracts that run in CI.
+- These rules are enforced by `import-linter` contracts (`backend/.importlinter`)
+  that run in `make lint`. Tests inject violations to prove each contract works.
+
+### Transactions
+
+- Every write path goes through a unit of work: `transaction(tenant_id)`
+  begins, sets the tenant for Row-Level Security, and commits on success or
+  rolls back on any exception. Database failures become `TransactionConflict`
+  (409, retryable) or `TransactionFailed` (500/503). See ADR 0001.
 
 ### Layout inside a module
 

@@ -66,7 +66,9 @@ def test_every_module_package_is_covered_by_contracts() -> None:
     parser.read(CONFIG)
     layers = parser["importlinter:contract:module-layers"]["layers"]
     packages = {p.name for p in (SRC / "memreda").iterdir() if (p / "__init__.py").exists()}
-    assert packages == {*MODULES, "core"}, "new module: add it to .importlinter"
+    assert packages == {*MODULES, "core", "application", "web"}, "add it to .importlinter"
+    for package in ("application", "web"):
+        assert f"memreda.{package}" in layers
     for module in MODULES:
         assert f"memreda.{module}" in layers
         assert parser.has_section(f"importlinter:contract:{module}-public-api")
@@ -113,3 +115,91 @@ def test_module_may_import_its_own_internals(src_copy: Path) -> None:
     _write(src_copy, "memreda/ingestion/api.py", "import memreda.ingestion.domain.fields\n")
     result = _lint_imports(src_copy)
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+# ---------------------------------------------------------------- task 02 rules
+
+
+@pytest.mark.parametrize(
+    ("importer", "imported"),
+    [
+        ("memreda/recommendation/leak.py", "memreda.ledger"),
+        ("memreda/ledger/leak.py", "memreda.recommendation"),
+        ("memreda/ledger/leak.py", "memreda.recommendation.api"),
+        ("memreda/recommendation/leak.py", "memreda.application"),
+    ],
+)
+def test_recommendation_and_ledger_are_independent(
+    src_copy: Path, importer: str, imported: str
+) -> None:
+    _write(src_copy, importer, f"import {imported}\n")
+    assert _lint_imports(src_copy).returncode != 0
+
+
+DOMAIN_FORBIDDEN = [
+    "fastapi",
+    "starlette.requests",
+    "sqlalchemy",
+    "psycopg",
+    "alembic",
+    "uvicorn",
+    "httpx2",
+    "pydantic_settings",
+    "memreda.core.db",
+    "memreda.core.unit_of_work",
+    "memreda.core.auth",
+    "memreda.web",
+    "memreda.app",
+    "memreda.application",
+    "memreda.ledger.persistence.repository",
+]
+
+
+@pytest.mark.parametrize("imported", DOMAIN_FORBIDDEN)
+def test_domain_purity_rejects_framework_and_adapter_imports(src_copy: Path, imported: str) -> None:
+    _write(src_copy, "memreda/ledger/domain/leak.py", f"import {imported}\n")
+    result = _lint_imports(src_copy)
+    assert result.returncode != 0, f"domain import of {imported} was not caught"
+    assert "Domain code imports no frameworks" in result.stdout
+
+
+def test_domain_purity_catches_indirect_imports(src_copy: Path) -> None:
+    """core.problems imports fastapi, so importing it from domain is a violation too."""
+    _write(src_copy, "memreda/recommendation/domain/leak.py", "import memreda.core.problems\n")
+    result = _lint_imports(src_copy)
+    assert result.returncode != 0
+    assert "memreda.core.problems -> fastapi" in result.stdout
+
+
+def test_domain_purity_applies_to_new_modules_domain_packages(src_copy: Path) -> None:
+    _write(src_copy, "memreda/ingestion/domain/__init__.py", "")
+    _write(src_copy, "memreda/ingestion/domain/fields.py", "import sqlalchemy\n")
+    assert _lint_imports(src_copy).returncode != 0
+
+
+def test_domain_may_import_pure_kernel(src_copy: Path) -> None:
+    _write(
+        src_copy,
+        "memreda/ledger/domain/ok.py",
+        "import pydantic\nimport memreda.core.clock\nimport memreda.core.errors\n"
+        "import memreda.core.identity\nimport memreda.core.decimal\n",
+    )
+    result = _lint_imports(src_copy)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+@pytest.mark.parametrize(
+    "imported", ["sqlalchemy", "fastapi", "memreda.core.unit_of_work", "memreda.web"]
+)
+def test_application_purity_rejects_infrastructure(src_copy: Path, imported: str) -> None:
+    _write(src_copy, "memreda/application/leak.py", f"import {imported}\n")
+    result = _lint_imports(src_copy)
+    assert result.returncode != 0
+    assert "Application layer imports no" in result.stdout
+
+
+def test_application_may_not_reach_module_internals(src_copy: Path) -> None:
+    _write(
+        src_copy, "memreda/application/leak.py", "import memreda.ledger.persistence.repository\n"
+    )
+    assert _lint_imports(src_copy).returncode != 0

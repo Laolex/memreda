@@ -114,7 +114,7 @@ compares it.
 | Any | Trim leading and trailing whitespace before parsing. If trimming changed the value, add `whitespace_trimmed` (info). The raw value is kept untouched. |
 | Date | `datetime.strptime(value, profile.date_format).date()`. The format must contain a 4-digit `%Y` or an explicit `%y`, plus `%m` (or `%b`/`%B`) and `%d`. No fallback formats. |
 | Datetime | `strptime` with `profile.datetime_format`. If the format has `%z`, convert to the store timezone. Otherwise attach the store timezone with `zoneinfo`. Times that are nonexistent or ambiguous in that timezone (DST gaps or folds) give `ambiguous_local_time`. |
-| Decimal | Strip the configured `strip_tokens` (for example `₦`, `NGN`) once, then remove thousands separators, which are only valid in groups of 3 digits. Then map the decimal separator to `.`. Accept only the regex `^[+-]?\d+(\.\d+)?$`. Parse with `Decimal`. Anything else is `invalid_number`. |
+| Decimal | Strip the configured `strip_tokens` (for example `₦`, `NGN`) once, then remove thousands separators, which are only valid in groups of 3 digits. Then map the decimal separator to `.`. Accept only the regex `^[+-]?[0-9]+(\.[0-9]+)?$` (ASCII digits: `\d` would also accept non-ASCII digits such as `١٢`, which `Decimal` parses). Use `core.decimal.parse_strict_decimal`. Parse with `Decimal`. Anything else is `invalid_number`. |
 | Quantity | A Decimal ≥ 0 (`negative_quantity`) with ≤ `MAX_QTY_DECIMALS` fractional digits (`excess_precision`). |
 | Revenue | A Decimal ≥ 0 in major units, converted to minor units by `× 100`. It must be an integer after conversion, otherwise `excess_precision`. Stored as `bigint`. |
 

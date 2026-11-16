@@ -1,24 +1,91 @@
 # Module boundary contracts. Source of truth: .kiro/steering/architecture.md
-# ("Dependency rules"). Run with `make lint` or `uv run lint-imports`.
+# ("Dependency rules") and docs/adr/0001-transactional-approval.md.
+# Run with `make lint` or `uv run lint-imports`.
 
 [importlinter]
 root_package = memreda
-include_external_packages = False
+# Needed so purity contracts can forbid third-party frameworks and drivers.
+include_external_packages = True
 
 [importlinter:contract:module-layers]
-name = A module depends only on modules upstream of it, plus core
+name = Layers: each layer depends only on layers below it
 type = layers
 # Higher layers may import lower layers, never the reverse.
 # "|" marks independent siblings that must not import each other.
 layers =
-    memreda.ledger
-    memreda.recommendation
+    memreda.app
+    memreda.web | memreda.health | memreda.devtoken
+    memreda.application
+    memreda.recommendation | memreda.ledger
     memreda.optimization
     memreda.simulation | memreda.evaluation
     memreda.forecasting
     memreda.ingestion
     memreda.catalog
     memreda.core
+
+[importlinter:contract:recommendation-ledger-independent]
+name = Recommendation and ledger never import each other (the application layer coordinates them)
+type = independence
+modules =
+    memreda.recommendation
+    memreda.ledger
+
+[importlinter:contract:domain-purity]
+name = Domain code imports no frameworks, database libraries or infrastructure adapters
+type = forbidden
+source_modules =
+    memreda.*.domain
+forbidden_modules =
+    fastapi
+    starlette
+    sqlalchemy
+    psycopg
+    psycopg_binary
+    alembic
+    uvicorn
+    httpx2
+    pydantic_settings
+    memreda.app
+    memreda.web
+    memreda.health
+    memreda.devtoken
+    memreda.core.db
+    memreda.core.config
+    memreda.core.problems
+    memreda.core.auth
+    memreda.core.unit_of_work
+    memreda.*.persistence
+    memreda.*.http
+    memreda.application
+    memreda.*.services
+
+[importlinter:contract:application-purity]
+name = Application layer imports no frameworks, database libraries or infrastructure adapters
+type = forbidden
+source_modules =
+    memreda.application
+forbidden_modules =
+    fastapi
+    starlette
+    sqlalchemy
+    psycopg
+    psycopg_binary
+    alembic
+    uvicorn
+    httpx2
+    pydantic_settings
+    memreda.app
+    memreda.web
+    memreda.health
+    memreda.devtoken
+    memreda.core.db
+    memreda.core.config
+    memreda.core.problems
+    memreda.core.auth
+    memreda.core.unit_of_work
+    memreda.*.persistence
+    memreda.*.http
 
 [importlinter:contract:catalog-public-api]
 name = Other modules use memreda.catalog only through memreda.catalog.api

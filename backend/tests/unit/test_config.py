@@ -14,7 +14,11 @@ def test_defaults_are_production_safe() -> None:
 
 @pytest.mark.parametrize("env", ["dev", "test"])
 def test_dev_auth_allowed_outside_production(env: str) -> None:
-    settings = Settings(env=env, dev_auth_enabled=True)  # type: ignore[arg-type]
+    settings = Settings(
+        env=env,  # type: ignore[arg-type]
+        dev_auth_enabled=True,
+        dev_auth_secret=SecretStr("x" * 32),
+    )
     assert settings.dev_auth_enabled is True
 
 

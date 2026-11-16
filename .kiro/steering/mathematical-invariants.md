@@ -93,9 +93,17 @@ stable; do not renumber them.
   actor may approve.
 - **I-L2 Advisory.** No module calls an external ordering or purchasing API.
 - **I-L3 Append-only.** Ledger rows are never updated or deleted. The database
-  role used by the application has no UPDATE or DELETE privilege on the ledger.
+  role used by the application has no UPDATE or DELETE privilege on the ledger,
+  and a trigger rejects UPDATE, DELETE and TRUNCATE for every role (ADR 0002).
 - **I-L4 Hash chain.** `entry_hash = SHA-256(prev_hash ‖ canonical_json(payload))`.
   Verifying the chain from genesis detects any modification.
+  *Clarification (ADR 0001, 2026-11-16):* the hashed "payload" is the entry
+  envelope `{payload, payload_type, recorded_at, sequence, subject_id,
+  tenant_id}`, so a change to any of those fields is detected, not only a
+  change to the business payload. Chains are per tenant; genesis `prev_hash`
+  is 64 zeros. Canonical JSON rejects floats.
+- **I-L6 Atomic decision record.** A Decision and its ledger entry are written
+  in one transaction: either both exist or neither does (ADR 0001).
 - **I-L5 Replayability.** A ledger entry references input batch IDs, the
   knowledge cutoff, config hashes, code version, and seeds. Together these are
   sufficient to recompute the recommendation within a documented tolerance

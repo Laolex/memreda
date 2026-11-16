@@ -9,16 +9,23 @@ from __future__ import annotations
 
 import os
 from collections.abc import Iterator
+from datetime import datetime, timedelta
 from pathlib import Path
+from uuid import UUID, uuid4
 
 import pytest
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import Connection, Engine
+from sqlalchemy import Connection, Engine, text
 from sqlalchemy.exc import SQLAlchemyError
 
+from memreda.app import decision_unit_of_work
+from memreda.application.unit_of_work import DecisionPorts
 from memreda.core.config import Settings
 from memreda.core.db import check_database, create_db_engine
+from memreda.core.unit_of_work import SqlUnitOfWork
+from memreda.recommendation.api import NewRecommendation
+from tests.factories import T0, content_hash
 
 BACKEND = Path(__file__).resolve().parents[2]
 
@@ -85,3 +92,44 @@ def app_conn(app_engine: Engine) -> Iterator[Connection]:
             yield conn
         finally:
             trans.rollback()
+
+
+# ---------------------------------------------------------------- task 02 fixtures
+
+
+def set_tenant(conn: Connection, tenant_id: UUID) -> None:
+    """Transaction-local tenant for Row-Level Security (as the unit of work does)."""
+    conn.execute(text("SELECT set_config('app.tenant_id', :t, true)"), {"t": str(tenant_id)})
+
+
+@pytest.fixture
+def tenant_id() -> UUID:
+    """A fresh synthetic tenant per test isolates committed data via RLS."""
+    return uuid4()
+
+
+@pytest.fixture
+def decision_uow(db_settings: Settings, app_engine: Engine) -> SqlUnitOfWork[DecisionPorts]:
+    return decision_unit_of_work(db_settings, app_engine)
+
+
+def seed_recommendation(
+    uow: SqlUnitOfWork[DecisionPorts],
+    tenant: UUID,
+    *,
+    expires_at: datetime | None = None,
+) -> UUID:
+    rid = uuid4()
+    with uow.transaction(tenant) as tx:
+        tx.recommendations.add_proposed(
+            NewRecommendation(rid, content_hash(str(rid)), T0, expires_at or T0 + timedelta(days=1))
+        )
+    return rid
+
+
+def count_rows(engine: Engine, tenant: UUID, table: str) -> int:
+    """Count a tenant's rows in a fresh connection (sees committed data only)."""
+    assert table in {"recommendation.decision", "ledger.entry", "recommendation.recommendation"}
+    with engine.connect() as conn, conn.begin():
+        set_tenant(conn, tenant)
+        return int(conn.execute(text(f"SELECT count(*) FROM {table}")).scalar_one())  # noqa: S608
