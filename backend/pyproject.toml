@@ -56,7 +56,9 @@ select = ["E", "W", "F", "I", "B", "UP", "N", "S", "SIM", "RUF", "PT", "DTZ"]
 ignore = ["N818"]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S101", "S105", "S106", "S603", "S607"]
+# RUF001: tests use full-width characters on purpose (NFKC alias normalization).
+# S608: tests interpolate fixed table names only.
+"tests/**" = ["S101", "S105", "S106", "S603", "S607", "S608", "RUF001"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["memreda"]

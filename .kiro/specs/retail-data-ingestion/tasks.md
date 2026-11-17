@@ -50,7 +50,7 @@ before task 1 installs anything.
     FastAPI dependencies. A framework-free `core.errors` now holds
     `DomainError`. See ADR 0001 and ADR 0002.
 
-- [ ] 3. Database foundation
+- [x] 3. Database foundation
   - Alembic setup. Migration 0001 creates the `core`, `catalog`, and
     `ingestion` schemas. *(done in foundation)*
   - Roles `memreda_migrator` and `memreda_app`. *(done in foundation, but by the
@@ -68,7 +68,7 @@ before task 1 installs anything.
   - **Verify:** `make db-up && make test-integration`
   - _Requirements: 9.2_ · Depends on: 1
 
-- [ ] 4. Minimal catalog
+- [x] 4. Minimal catalog
   - Tables per design §5.2 (catalog), with RLS. Repositories, `catalog.api`
     services, the `CatalogSnapshot` DTO (products, aliases by key, conversions),
     and HTTP routes for stores, products, conversions, and aliases.
@@ -77,7 +77,7 @@ before task 1 installs anything.
   - **Verify:** `make test-integration K=catalog`
   - _Requirements: 1.1–1.5, F1.1–F1.6, 9.2_ · Depends on: 2, 3, 6 (for `normalize`)
 
-- [ ] 5. Mapping profile domain
+- [x] 5. Mapping profile domain
   - `MappingProfileSpec` per design §5.1, with cross-field validators (required
     fields per kind, constant XOR source_column, date-format directives,
     separators distinct, `snapshot_time_of_day` rule). Canonical JSON and
@@ -87,7 +87,7 @@ before task 1 installs anything.
   - **Verify:** `make test-unit K=profile && make test-property K=profile`
   - _Requirements: 2.3, 2.4, F2.1–F2.5_ · Depends on: 2
 
-- [ ] 6. Field parsers, normalization, unit conversion (pure)
+- [x] 6. Field parsers, normalization, unit conversion (pure)
   - `fields.py` and `units.py` per design §4.3–4.6. `IssueCode` enum (§4.10).
   - **Tests (Hypothesis):** decimal parse/format round trip for every
     `NumberFormat`; scientific notation is rejected; `to_base_qty` is exact,
@@ -99,7 +99,7 @@ before task 1 installs anything.
   - **Verify:** `make test-unit K="fields or units" && make test-property K="fields or units"`
   - _Requirements: 4.4–4.7, F4.9–F4.12, I-D8, I-D9_ · Depends on: 2
 
-- [ ] 7. Decoding and CSV reading (pure)
+- [x] 7. Decoding and CSV reading (pure)
   - `decoding.py` and `csv_reader.py` per design §4.1–4.2, producing
     `RawRecord(line_number, cells)` or a `FileError`.
   - **Tests:** a Hypothesis round trip (arbitrary cell text including
@@ -109,7 +109,7 @@ before task 1 installs anything.
   - **Verify:** `make test-unit K=csv && make test-property K=csv`
   - _Requirements: 4.1, F4.1–F4.7_ · Depends on: 5
 
-- [ ] 8. Row validation and canonicalization (pure)
+- [x] 8. Row validation and canonicalization (pure)
   - `validate_rows(records, profile, catalog_snapshot, store_tz, today,
     active_keys) -> ValidationResult` (candidates, issues, counts,
     `result_sha256`), plus `identity.py`. Covers design §4.5, §4.7, and §4.8,
@@ -121,7 +121,7 @@ before task 1 installs anything.
   - **Verify:** `make test-unit K=validation && make test-property K=validation`
   - _Requirements: 4.2, 4.3, 4.8, 4.11, F4.7–F4.17, W4.1–W4.3_ · Depends on: 5, 6, 7
 
-- [ ] 9. Source file storage and upload endpoint
+- [x] 9. Source file storage and upload endpoint
   - `ObjectStore` port, a local filesystem adapter under `var/objects`, and
     content-addressed keys. Migrations for `source_file`, `mapping_profile`,
     and `import_batch` (with the partial unique index). Profile create/get
@@ -134,7 +134,7 @@ before task 1 installs anything.
   - **Verify:** `make test-integration K="upload or profile"`
   - _Requirements: R2.1, R2.2, F2.6, R3, F3.1–F3.6_ · Depends on: 4, 5
 
-- [ ] 10. Validate endpoint
+- [x] 10. Validate endpoint
   - Migrations for `raw_row` and `row_issue`. `ValidateService`: on the first
     run, parse and persist raw rows; on every run, build the catalog snapshot
     and active keys, run `validate_rows`, store issues for run n, and transition
@@ -148,7 +148,7 @@ before task 1 installs anything.
   - **Verify:** `make test-integration K=validate`
   - _Requirements: R4, F4.1–F4.18_ · Depends on: 8, 9
 
-- [ ] 11. Commit with coverage
+- [x] 11. Commit with coverage
   - Migrations for `sales_observation`, `inventory_snapshot`, and
     `coverage_record`, with insert-only grants. `coverage.py` (pure, design
     §4.9). `CommitService` per design §6.3.
@@ -159,7 +159,7 @@ before task 1 installs anything.
   - **Verify:** `make test-integration K=commit && make test-property K=coverage`
   - _Requirements: R5, F5.1–F5.8, I-D3, I-D4, I-D6_ · Depends on: 10
 
-- [ ] 12. Reject and retract
+- [x] 12. Reject and retract
   - The `batch_retraction` table (insert-only). Reject and retract services
     and routes.
   - **Tests:** R6.1–6.4, F6.1–F6.3; re-importing the same file after retraction
@@ -167,7 +167,7 @@ before task 1 installs anything.
   - **Verify:** `make test-integration K="reject or retract"`
   - _Requirements: R6_ · Depends on: 11
 
-- [ ] 13. As-of daily sales reader
+- [x] 13. As-of daily sales reader
   - `daily_sales.py`, a pure fold (observations, coverage, date range) →
     entries. `ObservationReader` SQL implementation using the active-as-of
     predicate (§5.3). `GET /daily-sales`.
@@ -179,7 +179,7 @@ before task 1 installs anything.
   - **Verify:** `make test-property K=daily_sales && make test-integration K=daily_sales`
   - _Requirements: R7, F7.1–F7.3_ · Depends on: 12
 
-- [ ] 14. Traceability and privilege checks
+- [x] 14. Traceability and privilege checks
   - `GET /observations/{id}/trace`.
   - **Tests:** R8.1; the app role's UPDATE and DELETE on each insert-only table
     raise `InsufficientPrivilege` (R8.2, F8.2); RLS returns nothing across
@@ -188,7 +188,7 @@ before task 1 installs anything.
   - **Verify:** `make test-integration K="trace or privilege or rls or logging"`
   - _Requirements: R8, R9.2–9.4_ · Depends on: 11
 
-- [ ] 15. Acceptance suite on synthetic data
+- [x] 15. Acceptance suite on synthetic data
   - A generator under `tests/fixtures/synthetic/` that produces labelled
     synthetic CSVs: one clean file per dataset kind, plus one file per failure
     code. An HTTP-level end-to-end test: upload → validate → commit → read →
@@ -214,3 +214,32 @@ before task 1 installs anything.
     locally running backend using synthetic fixtures.
   - **Verify:** `pnpm -C frontend test --run && pnpm -C frontend exec playwright test`
   - _Requirements: R3–R6 (UI)_ · Depends on: 15, 16
+
+## Status after implementation task 03 (2026-11-17)
+
+Tasks 1-15 are done and verified by `make verify` (see the commit message for
+counts). Tasks 16-17 (frontend) are **not started**.
+
+Where the implementation differs from the task text above:
+
+- Task 3: `core.tenant` and tenant foreign keys landed in migration 0003
+  (with the catalog); every tenant table now references `core.tenant` and
+  tenant-owned rows are referenced through composite `(tenant_id, id)` keys.
+- Task 4: the catalog also includes suppliers and supplier-product terms
+  (Stage A of task 03). Catalog rows are insert-only (ADR 0003, C-1).
+- Task 9: upload takes a raw request body plus `store_id`/`profile_id`
+  query parameters instead of multipart form data, so no `python-multipart`
+  dependency was added.
+- Task 10: validation stores a `validation_run` row per run with the quality
+  profile. The 500k-row measurement was **not** done; a 20k-row measurement
+  is recorded in ADR 0004 and D-3 remains open.
+- Task 11: commit recomputes the result under an exclusive per-store lock and
+  compares it with the reviewed run's `result_sha256`. Coverage is also
+  refused when another batch has sales on the claimed dates.
+- Task 13: daily-sales entries also report inventory evidence and a
+  censoring flag (I-D14).
+- Task 15: `tests/unit/test_invariant_coverage.py` checks that every
+  implemented invariant is named by a test, and
+  `test_every_issue_code_is_exercised_by_some_test` checks every issue code.
+
+Verification commands: `make db-up && make db-migrate && make verify`.

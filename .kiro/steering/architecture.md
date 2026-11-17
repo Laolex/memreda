@@ -98,6 +98,9 @@ database libraries, or adapters.
   `persistence`, or tables is forbidden.
 - Each module owns one PostgreSQL schema of the same name. A module does not
   read or write another module's schema directly.
+- Catalog and ingestion follow the same pattern as decisions: use cases in
+  `application/catalog.py` and `application/ingestion.py`, ports bound per
+  transaction, adapters wired in `memreda.app` (ADR 0003, ADR 0004).
 - These rules are enforced by `import-linter` contracts (`backend/.importlinter`)
   that run in `make lint`. Tests inject violations to prove each contract works.
 

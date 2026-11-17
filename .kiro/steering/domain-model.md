@@ -5,8 +5,11 @@ the UI. If a concept is missing, add it here before using it.
 
 ## Tenancy
 
-- **Tenant**: a retail business (one customer account). Every row in every
-  table carries `tenant_id`. All queries are tenant-scoped.
+- **Tenant**: a retail business (one customer account), a row in
+  `core.tenant`. Every other row carries `tenant_id` with a foreign key to it,
+  and references between tenant rows use composite `(tenant_id, id)` keys
+  (ADR 0003). All queries are tenant-scoped. Tenants are provisioned by an
+  operator command, not over HTTP.
 - **Store**: a physical selling location belonging to a tenant. It has an IANA
   `timezone`, defaulting to `Africa/Lagos`.
 
@@ -19,9 +22,12 @@ the UI. If a concept is missing, add it here before using it.
   aliases. An alias resolves to at most one product at any time.
 - **UnitOfMeasure** / **UnitConversion**: a per-product conversion such as
   `carton = 24 each`. The factor is an exact `Decimal` greater than 0.
-- **Supplier**, **SupplierProductTerms**: pack size, minimum order quantity
-  (MOQ), lead-time distribution, unit cost, and validity period. These are used
-  by optimization.
+- **Supplier**, **SupplierProductTerms**: pack size in base units, minimum
+  order quantity in packs (MOQ), pack cost in kobo, lead time as a
+  `[min, max]` range of days, and an inclusive validity window. Windows for one
+  supplier-product never overlap. Used later by optimization. (A lead-time
+  *distribution* is not stored yet; only the range.)
+- Catalog rows are insert-only in v1 (open decision C-1, ADR 0003).
 
 ## Ingestion (spec: `retail-data-ingestion`)
 
@@ -40,9 +46,17 @@ the UI. If a concept is missing, add it here before using it.
   observation period, with optional revenue. It is always traceable to a RawRow.
 - **InventorySnapshot**: the on-hand quantity of a product at a store at an
   instant, as counted or reported.
-- **CoverageRecord**: states which (store, product or all products, date range)
-  a batch claims to fully report. This is how *zero sales* is distinguished
-  from *no data*.
+- **CoverageRecord**: states which (store, all products, date range) a batch
+  claims to fully report. This is how *zero sales* is distinguished from *no
+  data*. Per-product coverage is not supported yet.
+- **ValidationRun**: one numbered run of validation over a batch's stored
+  bytes: counts, issues, a `result_sha256` of the canonical accepted rows, and
+  a **QualityProfile** (counts per code, rejected dates, totals). Commit names
+  the run the analyst reviewed.
+- **BatchRetraction**: withdraws a committed batch from knowledge times at or
+  after its `recorded_at`. Nothing is deleted.
+- **Knowledge time**: `recorded_at` of an observation = `committed_at` of its
+  batch; strictly increasing per store.
 
 ## Value provenance
 
@@ -65,9 +79,13 @@ For a given (store, product, business_date):
   date. This is a true zero.
 - **missing**: no sales row exists and no coverage covers the date. The value
   is unknown. It is not zero.
-- **censored** (later specs): sales may be capped by a stockout. A stockout is
-  flagged when an inventory snapshot shows on-hand quantity of 0 within the
-  period. Sales are then a lower bound on demand, not demand itself.
+- **censoring flag** (per day): `possibly_censored` when an active inventory
+  snapshot on that business date shows 0 on hand; `no_stockout_observed` when
+  snapshots exist and none is 0; `no_inventory_evidence` otherwise. Sales on a
+  possibly censored day may be a lower bound on demand. Nothing is inferred
+  beyond that (open decision D-13, ADR 0004).
+- **granularity**: a sales observation is a `daily` total or a receipt
+  `line`. The two never coexist for one store, product and date (I-D12).
 
 **Demand** is never observed directly. Sales are an observation of demand,
 possibly censored.

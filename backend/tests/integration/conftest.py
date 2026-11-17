@@ -21,8 +21,10 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from memreda.app import decision_unit_of_work
 from memreda.application.unit_of_work import DecisionPorts
+from memreda.core.clock import FixedClock
 from memreda.core.config import Settings
 from memreda.core.db import check_database, create_db_engine
+from memreda.core.tenants import create_tenant
 from memreda.core.unit_of_work import SqlUnitOfWork
 from memreda.recommendation.api import NewRecommendation
 from tests.factories import T0, content_hash
@@ -73,7 +75,10 @@ def migrator_engine(db_settings: Settings) -> Iterator[Engine]:
 
 @pytest.fixture(scope="session")
 def migrated(db_settings: Settings, migrator_engine: Engine) -> None:
-    command.upgrade(alembic_config(db_settings), "head")
+    """A freshly migrated schema per session: base -> head on the test database."""
+    cfg = alembic_config(db_settings)
+    command.downgrade(cfg, "base")
+    command.upgrade(cfg, "head")
 
 
 @pytest.fixture
@@ -102,10 +107,19 @@ def set_tenant(conn: Connection, tenant_id: UUID) -> None:
     conn.execute(text("SELECT set_config('app.tenant_id', :t, true)"), {"t": str(tenant_id)})
 
 
+def insert_tenant(conn: Connection, tenant: UUID) -> None:
+    """Insert a tenant row inside an open transaction (sets app.tenant_id)."""
+    set_tenant(conn, tenant)
+    conn.execute(
+        text("INSERT INTO core.tenant (id, name, created_at) VALUES (:t, 'Synthetic', :at)"),
+        {"t": tenant, "at": T0},
+    )
+
+
 @pytest.fixture
-def tenant_id() -> UUID:
-    """A fresh synthetic tenant per test isolates committed data via RLS."""
-    return uuid4()
+def tenant_id(app_engine: Engine) -> UUID:
+    """A fresh synthetic tenant per test; RLS isolates its committed data."""
+    return create_tenant(app_engine, "Synthetic tenant", FixedClock(T0))
 
 
 @pytest.fixture
@@ -132,4 +146,8 @@ def count_rows(engine: Engine, tenant: UUID, table: str) -> int:
     assert table in {"recommendation.decision", "ledger.entry", "recommendation.recommendation"}
     with engine.connect() as conn, conn.begin():
         set_tenant(conn, tenant)
-        return int(conn.execute(text(f"SELECT count(*) FROM {table}")).scalar_one())  # noqa: S608
+        return int(conn.execute(text(f"SELECT count(*) FROM {table}")).scalar_one())
+
+
+# Shared HTTP fixtures for catalog and ingestion tests.
+from tests.integration.ingestion_support import api, client, clock  # noqa: E402, F401

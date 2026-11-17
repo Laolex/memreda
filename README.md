@@ -7,11 +7,24 @@ Project guidance lives in `.kiro/steering/`; feature specs in `.kiro/specs/`.
 
 ## Status
 
-Foundation and application kernel: settings, health endpoints, problem+json
-errors, development authentication, unit of work, and the transactional
-approval boundary (a human decision and its hash-chained ledger entry commit
-together; see `docs/adr/0001-transactional-approval.md`). Recommendation
-generation, forecasting, optimization and ingestion are not implemented yet.
+Implemented and tested:
+
+- Application kernel: settings, health endpoints, problem+json errors,
+  development authentication, unit of work, row-level tenant isolation.
+- Transactional approval boundary: a human decision and its hash-chained
+  ledger entry commit together (ADR 0001).
+- Catalog: tenants, stores, products, unit conversions, aliases, suppliers
+  and supplier terms (ADR 0003).
+- CSV ingestion of daily sales, receipt lines and inventory snapshots, with
+  validation codes, quality profiles, coverage claims, retraction, and
+  as-of daily sales that separate observed, zero and missing (ADR 0004).
+
+Not implemented: forecasting, evaluation, simulation, optimization,
+recommendation generation, and the frontend. Contracts:
+`docs/api-v1.md`, `docs/data-contracts.md`.
+
+Create a tenant before using the API:
+`cd backend && uv run --env-file ../.env python -m memreda.admin create-tenant --name "..."`.
 
 ## Prerequisites
 

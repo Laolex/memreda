@@ -6,6 +6,7 @@ validated once at startup; invalid configuration stops the process.
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Literal, Self
 
 from pydantic import Field, SecretStr, model_validator
@@ -45,6 +46,14 @@ class Settings(BaseSettings):
     # Per-transaction limits for unit-of-work transactions (SET LOCAL).
     db_lock_timeout_ms: int = Field(default=5_000, ge=1, le=600_000)
     db_statement_timeout_ms: int = Field(default=30_000, ge=1, le=3_600_000)
+
+    # Local object storage for uploaded source files (an S3 adapter is pending, D-8).
+    object_store_path: Path = Path("var/objects")
+    # Ingestion limits. Initial defaults; not based on measurement.
+    ingest_max_file_bytes: int = Field(default=52_428_800, ge=1, le=1_073_741_824)
+    ingest_max_rows: int = Field(default=500_000, ge=1, le=5_000_000)
+    ingest_max_columns: int = Field(default=200, ge=1, le=2_000)
+    ingest_max_cell_chars: int = Field(default=4_096, ge=1, le=100_000)
 
     @model_validator(mode="after")
     def _dev_auth_only_outside_prod(self) -> Self:

@@ -14,7 +14,7 @@ type = layers
 # "|" marks independent siblings that must not import each other.
 layers =
     memreda.app
-    memreda.web | memreda.health | memreda.devtoken
+    memreda.web | memreda.health | memreda.devtoken | memreda.admin
     memreda.application
     memreda.recommendation | memreda.ledger
     memreda.optimization
@@ -50,11 +50,13 @@ forbidden_modules =
     memreda.web
     memreda.health
     memreda.devtoken
+    memreda.admin
     memreda.core.db
     memreda.core.config
     memreda.core.problems
     memreda.core.auth
     memreda.core.unit_of_work
+    memreda.core.tenants
     memreda.*.persistence
     memreda.*.http
     memreda.application
@@ -79,11 +81,13 @@ forbidden_modules =
     memreda.web
     memreda.health
     memreda.devtoken
+    memreda.admin
     memreda.core.db
     memreda.core.config
     memreda.core.problems
     memreda.core.auth
     memreda.core.unit_of_work
+    memreda.core.tenants
     memreda.*.persistence
     memreda.*.http
 

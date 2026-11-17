@@ -40,3 +40,9 @@ def decimal_places(value: Decimal) -> int:
     if not isinstance(exponent, int):
         raise ValueError("not a finite decimal")
     return max(0, -exponent)
+
+
+def decimal_str(value: Decimal) -> str:
+    """Canonical plain text for API output: no exponent, no trailing zeros ("24", "0.5")."""
+    text = format(value.normalize(DECIMAL_CONTEXT), "f")
+    return "0" if text in ("-0", "") else text

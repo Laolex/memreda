@@ -13,6 +13,8 @@ from dataclasses import dataclass
 from typing import Protocol, TypeVar
 from uuid import UUID
 
+from memreda.catalog.api import CatalogRepository
+from memreda.ingestion.api import IngestionRepository, ObjectStore
 from memreda.ledger.api import LedgerRepository
 from memreda.recommendation.api import RecommendationRepository
 
@@ -36,3 +38,19 @@ class DecisionPorts:
 
     recommendations: RecommendationRepository
     ledger: LedgerRepository
+
+
+@dataclass(frozen=True, slots=True)
+class CatalogPorts:
+    catalog: CatalogRepository
+
+
+@dataclass(frozen=True, slots=True)
+class IngestionPorts:
+    """Ingestion use cases read the catalog through its public API and write
+    ingestion data, all in one transaction. The object store is outside the
+    transaction; objects are content-addressed, so an orphan is harmless."""
+
+    catalog: CatalogRepository
+    ingestion: IngestionRepository
+    objects: ObjectStore

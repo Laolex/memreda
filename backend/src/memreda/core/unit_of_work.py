@@ -48,6 +48,13 @@ def translate_database_error(exc: SQLAlchemyError) -> DomainError:
         state = _sqlstate(exc)
         if state in _CONFLICT_SQLSTATES:
             return TransactionConflict(_CONFLICT_SQLSTATES[state])
+        if state == "23503":
+            return DomainError(
+                "referenced_entity_missing",
+                409,
+                "Referenced entity does not exist",
+                "A referenced tenant, store, product or other record does not exist.",
+            )
         if exc.connection_invalidated or (state or "").startswith(_CONNECTION_SQLSTATE_PREFIX):
             return TransactionFailed("database_unavailable", 503)
         if state is None and type(exc.orig).__name__ == "OperationalError":

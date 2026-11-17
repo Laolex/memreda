@@ -34,7 +34,23 @@ stable; do not renumber them.
   period exactly.
 - **I-D11 Bitemporal monotonicity.** Any query of observations "as known at
   time K" returns only rows with `recorded_at ≤ K`. The answer for a fixed K
-  never changes after later imports.
+  never changes after later imports. *Mechanism (ADR 0004):* knowledge times
+  are strictly increasing per store, and reads take a shared per-store lock
+  that waits for in-flight commits and retractions.
+- **I-D12 No double counting across granularity.** For one (store, product,
+  business_date), active sales observations are either all daily totals or
+  all receipt lines, never both. *Added 2026-11-17 (ADR 0004).*
+- **I-D13 Coverage is never asserted over unknown data.** A coverage record
+  exists only if no rejected row of its batch falls on (or has no readable)
+  date in its range, no other active coverage overlaps it, and no other
+  active batch has sales on those dates. *Added 2026-11-17.*
+- **I-D14 Stock evidence, not inference.** A day is flagged
+  `possibly_censored` iff an active inventory snapshot on that business date
+  shows zero on hand. Ingestion never estimates demand or fills sales.
+  *Added 2026-11-17.*
+- **I-D15 Ambiguous duplicates are rejected.** If several rows of one file
+  share an identity key, all of them are rejected; none is selected.
+  *Added 2026-11-17.*
 
 ## Forecasting (I-F)
 

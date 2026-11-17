@@ -465,3 +465,21 @@ correlation_id, ...extensions}`. `code` is stable and machine-readable.
 | D-7 | Dev/test authentication stub (signed header) behind `MEMREDA_ENV in {dev,test}` | Real IdP now | Proposed. The IdP is undecided (Cognito candidate) |
 | D-8 | Object storage via an `ObjectStore` port: local filesystem adapter (dev/test), S3 adapter (prod) | Bytes in PostgreSQL `bytea` | Proposed |
 | D-9 | Personal data columns in source files are not mapped, but remain in the retained source bytes | Strip columns before storage (breaks I-D1) | **Open.** Needs a retention and NDPA decision |
+
+## 10. Implementation record (task 03)
+
+Final schemas, codes and endpoints are in `docs/data-contracts.md` and
+`docs/api-v1.md`; decisions are in ADR 0003 (catalog, tenancy) and ADR 0004
+(pipeline, semantics, measurements, open decisions D-10 to D-16). Where this
+design and the ADRs differ, the ADRs describe what is implemented:
+
+- §3: commit recomputes and compares `result_sha256` after inserting; a
+  mismatch raises and the transaction rolls everything back.
+- §4.8: daily/line conflicts use the separate code `granularity_conflict`.
+- §5.2: added `ingestion.validation_run`; `row_issue` is keyed by
+  `(batch_id, run_number, ordinal)`; raw row ids are `uuid5(batch, line)`;
+  `import_batch` is guarded by a transition trigger; observations reference
+  their batch and store through one composite key.
+- §5.4: upload is a raw body with query parameters.
+- §6.3: knowledge times are strictly increasing per store; reads take a
+  shared per-store advisory lock.

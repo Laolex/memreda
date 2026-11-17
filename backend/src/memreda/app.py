@@ -16,17 +16,23 @@ from fastapi import FastAPI
 from sqlalchemy import Connection, Engine
 
 from memreda import health
+from memreda.application.catalog import CatalogService
 from memreda.application.decisions import DecideOnRecommendationHandler
-from memreda.application.unit_of_work import DecisionPorts
+from memreda.application.ingestion import IngestionService
+from memreda.application.unit_of_work import CatalogPorts, DecisionPorts, IngestionPorts
+from memreda.catalog.persistence.repository import SqlCatalogRepository
 from memreda.core.auth import Authenticator, DevTokenAuthenticator, RejectAllAuthenticator
 from memreda.core.clock import Clock, SystemClock
 from memreda.core.config import Settings
 from memreda.core.db import create_db_engine
 from memreda.core.problems import install_problem_handlers
 from memreda.core.unit_of_work import SqlUnitOfWork
+from memreda.ingestion.api import Limits, ObjectStore
+from memreda.ingestion.persistence.object_store import FilesystemObjectStore
+from memreda.ingestion.persistence.repository import SqlIngestionRepository
 from memreda.ledger.persistence.repository import SqlLedgerRepository
 from memreda.recommendation.persistence.repository import SqlRecommendationRepository
-from memreda.web import decisions
+from memreda.web import catalog, decisions, ingestion
 
 
 def bind_decision_ports(conn: Connection, tenant_id: UUID) -> DecisionPorts:
@@ -43,6 +49,42 @@ def decision_unit_of_work(settings: Settings, engine: Engine) -> SqlUnitOfWork[D
         bind_decision_ports,
         lock_timeout_ms=settings.db_lock_timeout_ms,
         statement_timeout_ms=settings.db_statement_timeout_ms,
+    )
+
+
+def catalog_unit_of_work(settings: Settings, engine: Engine) -> SqlUnitOfWork[CatalogPorts]:
+    return SqlUnitOfWork(
+        engine,
+        lambda conn, tenant: CatalogPorts(SqlCatalogRepository(conn, tenant)),
+        lock_timeout_ms=settings.db_lock_timeout_ms,
+        statement_timeout_ms=settings.db_statement_timeout_ms,
+    )
+
+
+def ingestion_unit_of_work(
+    settings: Settings, engine: Engine, objects: ObjectStore
+) -> SqlUnitOfWork[IngestionPorts]:
+    def bind(conn: Connection, tenant: UUID) -> IngestionPorts:
+        return IngestionPorts(
+            catalog=SqlCatalogRepository(conn, tenant),
+            ingestion=SqlIngestionRepository(conn, tenant),
+            objects=objects,
+        )
+
+    return SqlUnitOfWork(
+        engine,
+        bind,
+        lock_timeout_ms=settings.db_lock_timeout_ms,
+        statement_timeout_ms=settings.db_statement_timeout_ms,
+    )
+
+
+def ingestion_limits(settings: Settings) -> Limits:
+    return Limits(
+        max_file_bytes=settings.ingest_max_file_bytes,
+        max_rows=settings.ingest_max_rows,
+        max_columns=settings.ingest_max_columns,
+        max_cell_chars=settings.ingest_max_cell_chars,
     )
 
 
@@ -91,7 +133,15 @@ def create_app(
     app.state.decide_on_recommendation = DecideOnRecommendationHandler(
         decision_unit_of_work(settings, db_engine), clock
     )
+    objects = FilesystemObjectStore(settings.object_store_path)
+    app.state.upload_staging_dir = objects.staging
+    app.state.catalog = CatalogService(catalog_unit_of_work(settings, db_engine), clock)
+    app.state.ingestion = IngestionService(
+        ingestion_unit_of_work(settings, db_engine, objects), clock, ingestion_limits(settings)
+    )
     install_problem_handlers(app)
     app.include_router(health.router)
     app.include_router(decisions.router)
+    app.include_router(catalog.router)
+    app.include_router(ingestion.router)
     return app

@@ -17,7 +17,7 @@ from sqlalchemy.exc import DBAPIError, ProgrammingError
 
 from memreda.core.config import Settings
 from tests.factories import T0, content_hash
-from tests.integration.conftest import alembic_config, set_tenant
+from tests.integration.conftest import alembic_config, insert_tenant, set_tenant
 
 APP_ROLE = "memreda_app"
 MODULE_SCHEMAS = ["core", "catalog", "ingestion", "recommendation", "ledger"]
@@ -66,7 +66,7 @@ def seeded_conn(app_engine: Engine) -> Iterator[tuple[Connection, UUID]]:
     tenant = uuid4()
     with app_engine.connect() as conn:
         trans = conn.begin()
-        set_tenant(conn, tenant)
+        insert_tenant(conn, tenant)
         rid = _insert_recommendation(conn, tenant)
         _insert_decision(conn, tenant, rid)
         _insert_ledger(conn, tenant)
@@ -88,7 +88,7 @@ def _assert_insufficient_privilege(conn: Connection, sql: str) -> None:
 def test_app_can_use_its_tables(seeded_conn: tuple[Connection, UUID]) -> None:
     conn, _ = seeded_conn
     for table in ("recommendation.recommendation", "recommendation.decision", "ledger.entry"):
-        assert conn.execute(text(f"SELECT count(*) FROM {table}")).scalar_one() == 1  # noqa: S608
+        assert conn.execute(text(f"SELECT count(*) FROM {table}")).scalar_one() == 1
     updated = conn.execute(
         text("UPDATE recommendation.recommendation SET state = 'approved', version = 2")
     )
@@ -207,6 +207,7 @@ def test_append_only_trigger_blocks_even_the_table_owner(
     with migrator_engine.connect() as conn:
         trans = conn.begin()
         try:
+            insert_tenant(conn, tenant)
             rid = _insert_recommendation(conn, tenant)
             _insert_decision(conn, tenant, rid)
             _insert_ledger(conn, tenant)
@@ -285,7 +286,7 @@ def test_rls_hides_other_tenants_rows(app_engine: Engine) -> None:
     with app_engine.connect() as conn:
         trans = conn.begin()
         try:
-            set_tenant(conn, tenant_a)
+            insert_tenant(conn, tenant_a)
             _insert_recommendation(conn, tenant_a)
             count = "SELECT count(*) FROM recommendation.recommendation"
             assert conn.execute(text(count)).scalar_one() == 1

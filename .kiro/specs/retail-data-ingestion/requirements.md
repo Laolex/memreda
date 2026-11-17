@@ -377,3 +377,30 @@ to the exact source cell, so that I can verify and explain it.
 
 - F9.1 No or invalid credentials → `401`. Insufficient role → `403`.
 - F9.2 A cross-tenant ID → `404`.
+
+---
+
+## Implementation notes (task 03, 2026-11-17)
+
+Implemented as specified, with these additions and changes. Each is covered
+by tests named in `tasks.md`.
+
+- New row codes: `granularity_conflict` (daily vs line for one product and
+  date, I-D12), `date_covered_by_other_batch`, `quantity_out_of_range`,
+  `negative_price`, `unsupported_currency`; warning
+  `revenue_price_mismatch`; info `zero_on_hand`, `blank_line_skipped`.
+- New commit failure: `422 coverage_overlaps_other_data` when another active
+  batch has sales on a claimed date (I-D13).
+- New optional fields: `unit_price`, `currency` (sales). Money is stored in
+  kobo; sub-kobo values are rejected.
+- R3: upload is a raw body (`Content-Type: text/csv`), not multipart.
+  F3.5 also reports `existing_state`.
+- R7: entries also include `observation_count`, inventory evidence and a
+  `censoring` flag. `quantity_base_qty` is a decimal string.
+- NUL characters fail the file as `malformed_csv` (PostgreSQL text cannot
+  store them).
+
+Open decisions, deliberately not assumed: returns (D-10), transfers and
+other stock movements (D-11), multi-store files (D-12), stockout inference
+beyond same-day zero snapshots (D-13), row-level corrections (D-14). See
+`docs/adr/0004-ingestion-pipeline.md`.
