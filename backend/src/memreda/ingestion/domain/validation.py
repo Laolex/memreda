@@ -15,17 +15,23 @@ The same inputs always give the same outcomes and the same ``result_sha256``.
 from __future__ import annotations
 
 import hashlib
+import json
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal, localcontext
 from typing import Any, Literal
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from memreda.catalog.api import CatalogSnapshot, ConversionError, fits_quantity, to_base_qty
-from memreda.core.decimal import DECIMAL_CONTEXT, decimal_places
+from memreda.core.decimal import (
+    DECIMAL_CONTEXT,
+    decimal_str,
+    exact_product,
+    significant_decimal_places,
+)
 from memreda.ingestion.domain.csv_reader import (
     BlankLine,
     CsvHeader,
@@ -50,7 +56,24 @@ from memreda.ingestion.domain.issues import (
 )
 from memreda.ingestion.domain.profile import CanonicalField, DatasetKind, MappingProfileSpec
 
-LINE_ID_SEPARATOR = "\x1f"
+MAX_BLANK_RUN_ISSUES = 100
+
+
+def canonical_json(values: list[Any]) -> str:
+    """Unambiguous text for a list of scalars (strings are escaped, so no value can
+    imitate a separator). Used for line ids and for the hashed candidate encoding."""
+    return json.dumps(values, ensure_ascii=False, separators=(",", ":"))
+
+
+def encode_line_id(parts: list[str]) -> str:
+    """Composite receipt-line id as a JSON array of its (trimmed) parts.
+
+    Joining with a delimiter is ambiguous for any delimiter that can occur in a cell
+    (``("a|b", "c")`` and ``("a", "b|c")`` would collide). A JSON array is injective.
+    """
+    return canonical_json(list(parts))
+
+
 MAX_SOURCE_DECIMALS = 6
 
 Granularity = Literal["daily", "line"]
@@ -79,23 +102,23 @@ class SalesCandidate:
     currency: str
 
     def canonical(self) -> str:
-        return "|".join(
-            str(v)
-            for v in (
-                "s",
+        """Injective text form hashed into ``result_sha256`` (format version 1)."""
+        return canonical_json(
+            [
+                "sales",
                 self.line_number,
-                self.product_id,
+                str(self.product_id),
                 self.business_date.isoformat(),
                 self.granularity,
-                self.sold_at.isoformat() if self.sold_at else "",
-                self.line_id or "",
-                self.source_quantity,
-                self.source_unit or "",
-                self.quantity_base_qty,
-                self.revenue_minor if self.revenue_minor is not None else "",
-                self.unit_price_minor if self.unit_price_minor is not None else "",
+                self.sold_at.isoformat() if self.sold_at else None,
+                self.line_id,
+                decimal_str(self.source_quantity),
+                self.source_unit,
+                decimal_str(self.quantity_base_qty),
+                self.revenue_minor,
+                self.unit_price_minor,
                 self.currency,
-            )
+            ]
         )
 
 
@@ -110,18 +133,18 @@ class InventoryCandidate:
     on_hand_base_qty: Decimal
 
     def canonical(self) -> str:
-        return "|".join(
-            str(v)
-            for v in (
-                "i",
+        """Injective text form hashed into ``result_sha256`` (format version 1)."""
+        return canonical_json(
+            [
+                "inventory",
                 self.line_number,
-                self.product_id,
+                str(self.product_id),
                 self.observed_at.isoformat(),
                 self.business_date.isoformat(),
-                self.source_quantity,
-                self.source_unit or "",
-                self.on_hand_base_qty,
-            )
+                decimal_str(self.source_quantity),
+                self.source_unit,
+                decimal_str(self.on_hand_base_qty),
+            ]
         )
 
 
@@ -391,13 +414,13 @@ class _RowState:
                     )
 
         if revenue_minor is not None and price_minor is not None and quantity is not None:
-            with localcontext(DECIMAL_CONTEXT):
-                expected = Decimal(price_minor) * quantity
-            if expected != revenue_minor:
+            # Exact: a 19-digit price times a 24-digit quantity needs 43 digits.
+            expected = exact_product(Decimal(price_minor), quantity)
+            if expected is None or expected != revenue_minor:
                 self._add(
                     IssueCode.REVENUE_PRICE_MISMATCH,
                     "Revenue differs from unit price x quantity (discount or data error)",
-                    details_expected_minor=str(expected),
+                    expected_minor=decimal_str(expected) if expected is not None else None,
                     revenue_minor=revenue_minor,
                 )
 
@@ -486,10 +509,13 @@ class _RowState:
                 local = localize(datetime.combine(parsed, spec.snapshot_time_of_day), self.p.tz)
                 if isinstance(local, IssueCode):
                     self._add(
-                        local, "Snapshot time does not exist or is ambiguous locally", column, raw
+                        local,
+                        "Snapshot time does not exist, is ambiguous, or is out of range locally",
+                        column,
+                        raw,
                     )
                     return None
-                return local.astimezone(self.p.now.tzinfo)
+                return local.astimezone(UTC)
             return parsed
         f = (
             CanonicalField.SOLD_AT
@@ -511,7 +537,11 @@ class _RowState:
                 raw,
             )
             return None
-        self.business_date = instant.astimezone(self.p.tz).date()
+        try:
+            self.business_date = instant.astimezone(self.p.tz).date()
+        except OverflowError:  # the local date would be outside year 1..9999
+            self._add(IssueCode.INVALID_DATETIME, "Timestamp is out of range", column, raw)
+            return None
         if instant > self.p.now:
             self._add(IssueCode.FUTURE_DATE, "Timestamp is in the future", column, raw)
         return instant
@@ -529,7 +559,7 @@ class _RowState:
                 raw,
             )
             return None
-        if decimal_places(value) > MAX_SOURCE_DECIMALS:
+        if significant_decimal_places(value) > MAX_SOURCE_DECIMALS:
             self._add(IssueCode.EXCESS_PRECISION, "More than 6 decimal places", column, raw)
             return None
         if not fits_quantity(value):
@@ -582,7 +612,7 @@ class _RowState:
                 )
                 return None
             parts.append(value)
-        return LINE_ID_SEPARATOR.join(parts)
+        return encode_line_id(parts)
 
 
 _CONVERSION_MESSAGES = {
@@ -718,6 +748,7 @@ class QualityProfileBuilder:
     rows_rejected: int = 0
     rows_with_warnings: int = 0
     blank_lines: int = 0
+    blank_line_runs: int = 0
     issues_by_code: Counter[str] = field(default_factory=Counter)
     rejected_dates: set[date] = field(default_factory=set)
     rejected_without_date: int = 0
@@ -757,9 +788,8 @@ class QualityProfileBuilder:
             self.rows_with_revenue += 1
         self._hash.update(c.canonical().encode("utf-8") + b"\n")
 
-    def add_blank(self) -> None:
-        self.blank_lines += 1
-        self.issues_by_code[IssueCode.BLANK_LINE_SKIPPED.value] += 1
+    def count_issue(self, issue: Issue) -> None:
+        self.issues_by_code[issue.code.value] += 1
 
     @property
     def result_sha256(self) -> str:
@@ -774,6 +804,7 @@ class QualityProfileBuilder:
             "rows_rejected": self.rows_rejected,
             "rows_with_warnings": self.rows_with_warnings,
             "blank_lines_skipped": self.blank_lines,
+            "blank_line_runs": self.blank_line_runs,
             "issues_by_code": dict(sorted(self.issues_by_code.items())),
             "duplicate_key_groups": self.duplicate_groups,
             "business_date_min": accepted[0].isoformat() if accepted else None,
@@ -783,7 +814,7 @@ class QualityProfileBuilder:
             "rejected_rows_without_date": self.rejected_without_date,
             "distinct_products": len(self.products),
             "zero_quantity_rows": self.zero_quantity_rows,
-            "quantity_base_total": str(self.quantity_base_total),
+            "quantity_base_total": decimal_str(self.quantity_base_total),
             "revenue_minor_total": self.revenue_minor_total,
             "rows_with_revenue": self.rows_with_revenue,
             "value_kind": "observed",
@@ -798,6 +829,70 @@ class EvaluationResult:
     @property
     def result_sha256(self) -> str:
         return self.profile.result_sha256
+
+
+class _BlankRuns:
+    """Collapses consecutive blank lines into runs, itemizing at most ``MAX_BLANK_RUN_ISSUES``.
+
+    Memory and issue volume stay bounded however many blank lines a file has: one
+    open run, one counter pair, and at most ``MAX_BLANK_RUN_ISSUES + 1`` emitted
+    issues. The exact totals are kept in the quality profile.
+    """
+
+    def __init__(self, profile: QualityProfileBuilder, emit: Callable[[Issue], None]) -> None:
+        self._profile = profile
+        self._emit = emit
+        self._start: int | None = None
+        self._end = 0
+        self._itemized = 0
+        self._summarized_runs = 0
+        self._summarized_lines = 0
+
+    def add(self, line_number: int) -> None:
+        self._profile.blank_lines += 1
+        if self._start is not None and line_number == self._end + 1:
+            self._end = line_number
+            return
+        self.close()
+        self._start = self._end = line_number
+
+    def close(self) -> None:
+        if self._start is None:
+            return
+        count = self._end - self._start + 1
+        self._profile.blank_line_runs += 1
+        if self._itemized < MAX_BLANK_RUN_ISSUES:
+            self._itemized += 1
+            self._issue(
+                Issue(
+                    IssueCode.BLANK_LINE_SKIPPED,
+                    self._start,
+                    "Empty line(s) skipped; they are not data rows"
+                    if count > 1
+                    else "Empty line skipped; it is not a data row",
+                    details={"first_line": self._start, "last_line": self._end, "count": count},
+                )
+            )
+        else:
+            self._summarized_runs += 1
+            self._summarized_lines += count
+        self._start = None
+
+    def finish(self) -> None:
+        self.close()
+        if self._summarized_runs:
+            self._issue(
+                Issue(
+                    IssueCode.BLANK_LINES_SUMMARIZED,
+                    None,
+                    "Further runs of empty lines were skipped and are not itemized",
+                    details={"runs": self._summarized_runs, "lines": self._summarized_lines},
+                )
+            )
+
+    def _issue(self, issue: Issue) -> None:
+        self._profile.count_issue(issue)
+        self._emit(issue)
 
 
 def _records(
@@ -839,20 +934,16 @@ def evaluate(
 
     active = load_active(scan.min_date, scan.max_date)
     profile = QualityProfileBuilder(spec.dataset_kind, duplicate_groups=scan.duplicate_groups)
+    blanks = _BlankRuns(profile, on_blank)
     for item in _records(open_stream, spec, limits):
         if isinstance(item, RawRecord):
+            blanks.close()
             outcome = classify(parser.parse(item), scan, active)
             profile.add(outcome)
             on_row(outcome)
         elif isinstance(item, BlankLine):
-            profile.add_blank()
-            on_blank(
-                Issue(
-                    IssueCode.BLANK_LINE_SKIPPED,
-                    item.line_number,
-                    "Empty line skipped; it is not a data row",
-                )
-            )
+            blanks.add(item.line_number)
+    blanks.finish()
     return EvaluationResult(header, profile)
 
 

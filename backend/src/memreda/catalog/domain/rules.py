@@ -16,7 +16,12 @@ from enum import StrEnum
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError, available_timezones
 
-from memreda.core.decimal import DECIMAL_CONTEXT, decimal_places, parse_strict_decimal
+from memreda.core.decimal import (
+    DECIMAL_CONTEXT,
+    exact_product,
+    parse_strict_decimal,
+    significant_digits,
+)
 from memreda.core.errors import DomainError
 
 DEFAULT_TIMEZONE = "Africa/Lagos"
@@ -25,6 +30,7 @@ SUPPORTED_CURRENCIES = frozenset({DEFAULT_CURRENCY})  # multi-currency is out of
 MAX_QTY_DECIMALS = 6
 MAX_FACTOR_DECIMALS = 6
 MAX_QTY_INTEGER_DIGITS = 18  # numeric(24, 6)
+MAX_FACTOR_INTEGER_DIGITS = 12
 
 _WHITESPACE = re.compile(r"\s+")
 _CODE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._\-/]{0,63}")
@@ -104,11 +110,12 @@ def parse_factor(text: str) -> Decimal:
         raise CatalogRuleViolation(
             "invalid_conversion_factor", "Factor must be a plain decimal number"
         ) from None
-    if factor <= 0 or decimal_places(factor) > MAX_FACTOR_DECIMALS:
+    integer_digits, fractional_digits = significant_digits(factor)
+    if factor <= 0 or fractional_digits > MAX_FACTOR_DECIMALS:
         raise CatalogRuleViolation(
             "invalid_conversion_factor", "Factor must be > 0 with at most 6 decimal places"
         )
-    if factor >= Decimal(10) ** 12:
+    if integer_digits > MAX_FACTOR_INTEGER_DIGITS:
         raise CatalogRuleViolation("invalid_conversion_factor", "Factor is too large")
     return factor
 
@@ -121,11 +128,22 @@ class ConversionError(StrEnum):
 
 
 def fits_quantity(value: Decimal) -> bool:
-    """Representable in numeric(24, 6) without rounding."""
-    return (
-        decimal_places(value.normalize(DECIMAL_CONTEXT)) <= MAX_QTY_DECIMALS
-        and abs(value) < Decimal(10) ** MAX_QTY_INTEGER_DIGITS
-    )
+    """Representable in ``numeric(24, 6)`` without rounding.
+
+    Decided from the digit structure only (trailing zeros are insignificant), so
+    it is total: no context, no rounding, no exception for any finite decimal.
+    """
+    integer_digits, fractional_digits = significant_digits(value)
+    return fractional_digits <= MAX_QTY_DECIMALS and integer_digits <= MAX_QTY_INTEGER_DIGITS
+
+
+def _storage_problem(value: Decimal) -> ConversionError | None:
+    integer_digits, fractional_digits = significant_digits(value)
+    if fractional_digits > MAX_QTY_DECIMALS:
+        return ConversionError.EXCESS_PRECISION
+    if integer_digits > MAX_QTY_INTEGER_DIGITS:
+        return ConversionError.OUT_OF_RANGE
+    return None
 
 
 def to_base_qty(
@@ -137,10 +155,17 @@ def to_base_qty(
 ) -> Decimal | ConversionError:
     """``base_qty = quantity * factor`` exactly. ``conversions`` maps normalized unit -> factor.
 
-    Rounding rule: none. If the exact product has more than 6 fractional
-    digits it is ``excess_precision``; if the base unit is discrete and the
-    product is not an integer it is ``non_integer_discrete_quantity``.
+    Total for every finite ``quantity``: the result is a value or a ``ConversionError``,
+    never an exception. The source quantity must itself be storable (<= 18 integer and
+    <= 6 fractional significant digits). The exact product is computed first, with
+    enough precision that nothing is rounded, and only then compared with the storage
+    limits. Rounding rule: none. If the exact product has more than 6 fractional
+    digits it is ``excess_precision``; if the base unit is discrete and the product is
+    not an integer it is ``non_integer_discrete_quantity``.
     """
+    problem = _storage_problem(quantity)
+    if problem is not None:
+        return problem
     if unit is None or normalize_unit(unit) in ("", base_unit.value):
         factor = Decimal(1)
     else:
@@ -148,13 +173,13 @@ def to_base_qty(
         if found is None:
             return ConversionError.UNKNOWN_UNIT
         factor = found
-    with localcontext(DECIMAL_CONTEXT):
-        base = quantity * factor
-    if decimal_places(base.normalize(DECIMAL_CONTEXT)) > MAX_QTY_DECIMALS:
-        return ConversionError.EXCESS_PRECISION
-    if not fits_quantity(base):
+    base = exact_product(quantity, factor)
+    if base is None:
         return ConversionError.OUT_OF_RANGE
-    if base_unit.is_discrete and base != base.to_integral_value():
+    problem = _storage_problem(base)
+    if problem is not None:
+        return problem
+    if base_unit.is_discrete and significant_digits(base)[1] > 0:
         return ConversionError.NON_INTEGER_DISCRETE
     return base
 
@@ -189,7 +214,7 @@ def validate_supplier_terms(
 ) -> None:
     if pack_size_base_qty <= 0 or not fits_quantity(pack_size_base_qty):
         raise CatalogRuleViolation("invalid_pack_size", "Pack size must be > 0, <= 6 decimals")
-    if base_unit.is_discrete and pack_size_base_qty != pack_size_base_qty.to_integral_value():
+    if base_unit.is_discrete and significant_digits(pack_size_base_qty)[1] > 0:
         raise CatalogRuleViolation("invalid_pack_size", "Pack size of a discrete product is whole")
     if moq_packs < 1:
         raise CatalogRuleViolation("invalid_moq", "Minimum order quantity is at least 1 pack")

@@ -9,6 +9,10 @@ stable; do not renumber them.
 
 - **I-D1 Source immutability.** A stored SourceFile's bytes and its
   `content_sha256` never change. Re-hashing the stored bytes reproduces the hash.
+  *Clarification (task 03A):* filesystem permissions (directories 0700, objects
+  0400) are an accident guard, not the guarantee. The guarantee is the hash:
+  validation and commit re-hash the stored bytes before using them and fail with
+  `source_file_integrity_failure` (HTTP 500, nothing written) on a mismatch.
 - **I-D2 Raw preservation.** Every RawRow's original cell text can be
   retrieved exactly. Canonical values never replace raw values.
 - **I-D3 Traceability.** Every canonical observation references exactly one
@@ -37,6 +41,15 @@ stable; do not renumber them.
   never changes after later imports. *Mechanism (ADR 0004):* knowledge times
   are strictly increasing per store, and reads take a shared per-store lock
   that waits for in-flight commits and retractions.
+  *Clarification (task 03A):* `as_of` is a **logical ingestion time**, not the
+  moment rows became visible. `recorded_at` is stamped under the store's
+  exclusive lock, before the commit's transaction ends, so a commit becomes
+  visible after its `recorded_at`. A reader waits for such a commit, then sees
+  every batch with `recorded_at <= K`. K must be strictly earlier than the
+  reader's own clock reading, so a commit that starts after the read is stamped
+  at or after the reader's `now` and cannot change the answer. Precondition:
+  the injected clock never runs backwards across application instances; a
+  regression is absorbed by stamping `last + 1 microsecond` and logging.
 - **I-D12 No double counting across granularity.** For one (store, product,
   business_date), active sales observations are either all daily totals or
   all receipt lines, never both. *Added 2026-11-17 (ADR 0004).*
@@ -51,6 +64,20 @@ stable; do not renumber them.
 - **I-D15 Ambiguous duplicates are rejected.** If several rows of one file
   share an identity key, all of them are rejected; none is selected.
   *Added 2026-11-17.*
+- **I-D16 Unambiguous encodings.** Composite identifiers (receipt line ids)
+  and the canonical text hashed into `result_sha256` are injective: distinct
+  inputs never share an encoding, whatever characters (delimiters, quotes,
+  control characters) the source cells contain. Both are JSON arrays; no
+  delimiter-joined strings. The hash is deterministic across processes.
+  *Added 2026-11-18 (task 03A).*
+- **I-D17 Validation is total and bounded.** For any file within the byte limit,
+  validation returns an outcome for every row and never raises: oversized or
+  over-precise numbers, unrepresentable dates and malformed text produce
+  explicit issue codes. Representability is decided from digit structure, not
+  from a decimal context; exact arithmetic is never rounded (I-D8). Memory and
+  issue volume do not grow with the number of blank lines: runs are
+  aggregated, at most 100 are itemized, and more than `ingest_max_blank_lines`
+  fails the file. *Added 2026-11-18 (task 03A).*
 
 ## Forecasting (I-F)
 

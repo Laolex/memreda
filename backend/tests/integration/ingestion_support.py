@@ -12,7 +12,7 @@ import pytest
 from fastapi.testclient import TestClient
 from httpx2 import Response
 from pydantic import SecretStr
-from sqlalchemy import Engine
+from sqlalchemy import Engine, text
 
 from memreda.app import create_app
 from memreda.core.clock import FixedClock
@@ -158,21 +158,63 @@ class Api:
         return {(e["product_id"], e["business_date"]): e for e in page["entries"]}
 
 
+def count_rows(
+    engine: Engine,
+    tenant_id: UUID,
+    table: str,
+    *,
+    batch_id: str | None = None,
+    code: str | None = None,
+) -> int:
+    """Count a tenant's rows in ``ingestion.<table>`` (fixed table names only)."""
+    sql = f"SELECT count(*) FROM ingestion.{table} WHERE true"
+    params: dict[str, Any] = {}
+    if batch_id:
+        sql += " AND batch_id = :b"
+        params["b"] = batch_id
+    if code:
+        sql += " AND code = :c"
+        params["c"] = code
+    with engine.connect() as conn, conn.begin():
+        conn.execute(text("SELECT set_config('app.tenant_id', :t, true)"), {"t": str(tenant_id)})
+        return int(conn.execute(text(sql), params).scalar_one())
+
+
+def stored_object(tmp_path: Path, tenant_id: UUID, content: bytes) -> Path:
+    """Where the filesystem object store keeps ``content`` for a tenant."""
+    import hashlib
+
+    return tmp_path / "objects" / str(tenant_id) / hashlib.sha256(content).hexdigest()
+
+
 @pytest.fixture
 def clock() -> FixedClock:
     return FixedClock(T0)
 
 
 @pytest.fixture
+def settings_overrides() -> dict[str, Any]:
+    """Override in a test module to change application settings (limits, timeouts)."""
+    return {}
+
+
+@pytest.fixture
 def client(
-    db_settings: Settings, app_engine: Engine, clock: FixedClock, tmp_path: Path
+    db_settings: Settings,
+    app_engine: Engine,
+    clock: FixedClock,
+    tmp_path: Path,
+    settings_overrides: dict[str, Any],
 ) -> Iterator[TestClient]:
     settings = Settings(
-        env="test",
-        db_name=db_settings.db_name,
-        dev_auth_enabled=True,
-        dev_auth_secret=SecretStr(DEV_SECRET),
-        object_store_path=tmp_path / "objects",
+        **{
+            "env": "test",
+            "db_name": db_settings.db_name,
+            "dev_auth_enabled": True,
+            "dev_auth_secret": SecretStr(DEV_SECRET),
+            "object_store_path": tmp_path / "objects",
+            **settings_overrides,
+        }
     )
     app = create_app(settings, engine=app_engine, clock=clock)
     with TestClient(app, raise_server_exceptions=False) as c:

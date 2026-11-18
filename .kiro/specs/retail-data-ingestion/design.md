@@ -458,7 +458,7 @@ correlation_id, ...extensions}`. `code` is stable and machine-readable.
 |---|---|---|---|
 | D-1 | CSV only in v1 | XLSX via openpyxl (more attack surface, cell typing ambiguity) | Proposed; revisit with real retailer exports |
 | D-2 | One store per batch | Store column in file | Proposed |
-| D-3 | Validation runs synchronously in the request, within the limits | DB-backed job queue + worker entrypoint in the same deployable | Proposed. Risk: 500k rows may exceed request timeouts. Measure in task 10; switch to the job table if needed. The endpoint is already separate from upload, so it can return 202 later |
+| D-3 | Validation runs synchronously in the request, within the limits | DB-backed job queue + worker entrypoint in the same deployable | **Decided in task 03A: synchronous with measured limits** (10,000 rows, 10 MiB; ADR 0004). The 500k-row limit was never measured and is withdrawn. A job table is the next step before raising the limits |
 | D-4 | Correction = retract the whole batch + re-import | Row-level supersession | Proposed. Simple and bitemporally clean |
 | D-5 | Duplicate rows on an identity key are all rejected | Keep first/last, or sum | Proposed. Any choice other than rejection invents a rule the source did not state |
 | D-6 | Raw cells in `text[]` in PostgreSQL | Keep only the file in object storage and re-parse on demand | Proposed. Simple traceability queries |
@@ -483,3 +483,12 @@ design and the ADRs differ, the ADRs describe what is implemented:
 - §5.4: upload is a raw body with query parameters.
 - §6.3: knowledge times are strictly increasing per store; reads take a
   shared per-store advisory lock.
+
+## 11. Hardening record (task 03A)
+
+Decisions and measurements: ADR 0004 ("Hardening decisions", "Synchronous ingestion
+limits"). Changes to this design: §4.3 numbers are parsed with structural checks and a
+100-digit exact context; §4.2 blank lines are aggregated into runs; §4.8 line ids are
+JSON arrays (not U+001F-joined) and the hashed candidate encoding is JSON; §5.4 the
+daily-sales `as_of` is strictly earlier than now; the object store uses 0700/0400
+permissions and commit and validate re-hash the stored bytes.

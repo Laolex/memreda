@@ -404,3 +404,20 @@ Open decisions, deliberately not assumed: returns (D-10), transfers and
 other stock movements (D-11), multi-store files (D-12), stockout inference
 beyond same-day zero snapshots (D-13), row-level corrections (D-14). See
 `docs/adr/0004-ingestion-pipeline.md`.
+
+## Hardening notes (task 03A, 2026-11-18)
+
+- **Limits** (R3, R4): the defaults are now 10,000 data rows and 10 MiB, chosen from
+  measurements (ADR 0004). The earlier 500,000-row default was never measured and is
+  withdrawn. A new file-level code `too_many_blank_lines` (default limit 10,000).
+- **R4 (blank lines):** consecutive blank lines are one info issue per run
+  (`blank_line_skipped` with `first_line`, `last_line`, `count`); runs beyond the first
+  100 are one `blank_lines_summarized` issue. Blank lines are still not data rows, and
+  the source bytes are unchanged.
+- **R4 (numbers and dates):** a value that cannot be stored or converted exactly gives
+  `quantity_out_of_range`, `excess_precision` or `invalid_datetime`, never a server
+  error (I-D17).
+- **R3, R4 (integrity):** before validation or commit the stored bytes are re-hashed;
+  a mismatch is `500 source_file_integrity_failure` and nothing is written (I-D1).
+- **R7:** `as_of` must be strictly earlier than the current time; omitted means the
+  latest instant before now. It is a logical ingestion time (I-D11, ADR 0004).

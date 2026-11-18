@@ -23,12 +23,14 @@ OpenStream = Callable[[], AbstractContextManager[BinaryIO]]
 
 @dataclass(frozen=True, slots=True)
 class Limits:
-    """Configurable limits. Initial defaults are not based on measurement."""
+    """Synchronous-ingestion limits. The defaults come from measurements (ADR 0004) and
+    must match the defaults of the ``ingest_*`` settings in ``core.config``."""
 
-    max_file_bytes: int = 52_428_800
-    max_rows: int = 500_000
+    max_file_bytes: int = 10_485_760
+    max_rows: int = 10_000
     max_columns: int = 200
     max_cell_chars: int = 4_096
+    max_blank_lines: int = 10_000
 
 
 @dataclass(frozen=True, slots=True)
@@ -107,6 +109,7 @@ def _read(
         reader = csv.reader(text, delimiter=fmt.delimiter, quotechar=fmt.quotechar, strict=True)
         header: CsvHeader | None = None
         data_rows = 0
+        blank_lines = 0
         previous_line = 0
         while True:
             try:
@@ -148,6 +151,14 @@ def _read(
                 yield header
                 continue
             if not cells or all(c == "" for c in cells):
+                blank_lines += 1
+                if blank_lines > limits.max_blank_lines:
+                    raise FileLevelError(
+                        IssueCode.TOO_MANY_BLANK_LINES,
+                        f"More than {limits.max_blank_lines} empty lines",
+                        line_number=start_line,
+                        limit=limits.max_blank_lines,
+                    )
                 yield BlankLine(start_line)
                 continue
             data_rows += 1

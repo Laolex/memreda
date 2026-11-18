@@ -243,3 +243,19 @@ Where the implementation differs from the task text above:
   `test_every_issue_code_is_exercised_by_some_test` checks every issue code.
 
 Verification commands: `make db-up && make db-migrate && make verify`.
+
+## Status after hardening task 03A (2026-11-18)
+
+Tasks 1-15 remain done; their behaviour was corrected where the independent review
+found defects (see ADR 0004, "Hardening decisions"):
+
+- [x] 03A.1 Decimal totality: no untrusted number or date raises (I-D17).
+- [x] 03A.2 Blank-line runs are aggregated and bounded; `too_many_blank_lines`.
+- [x] 03A.3 Object store: private directories, owner-read-only objects, atomic `link`
+  publish, directory fsync; stored bytes re-hashed before use (I-D1).
+- [x] 03A.4 `as_of` semantics defined and tested under concurrency (I-D11).
+- [x] 03A.5 Injective line ids and hashed encodings (I-D16).
+- [x] 03A.6 Synchronous limits lowered to 10,000 rows / 10 MiB from measurements.
+- Task 10 note: the earlier line "Measure the duration for a synthetic 500k-row file" was
+  not carried out; the measured sizes are 5,000 to 40,000 rows (ADR 0004).
+- Tasks 16-17 (frontend) are still not started.

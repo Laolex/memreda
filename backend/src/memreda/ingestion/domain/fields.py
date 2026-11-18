@@ -8,13 +8,15 @@ from __future__ import annotations
 
 import re
 from datetime import UTC, date, datetime, tzinfo
-from decimal import Decimal, localcontext
+from decimal import Decimal
 
-from memreda.core.decimal import DECIMAL_CONTEXT, decimal_places, parse_strict_decimal
+from memreda.core.decimal import exact_product, parse_strict_decimal, significant_digits
 from memreda.ingestion.domain.issues import IssueCode
 from memreda.ingestion.domain.profile import NumberFormat
 
-MAX_MINOR = 2**63 - 1
+MAX_MINOR = 2**63 - 1  # PostgreSQL bigint
+MINOR_PER_MAJOR = Decimal(100)
+MAX_MINOR_DECIMALS = 2
 FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
 
 
@@ -31,29 +33,39 @@ def parse_date(value: str, fmt: str) -> date | IssueCode:
 
 
 def localize(naive: datetime, tz: tzinfo) -> datetime | IssueCode:
-    """Attach ``tz``; nonexistent or ambiguous wall-clock times are refused."""
+    """Attach ``tz``; nonexistent, ambiguous or out-of-range wall-clock times are refused."""
     early = naive.replace(tzinfo=tz, fold=0)
     late = naive.replace(tzinfo=tz, fold=1)
     if early.utcoffset() != late.utcoffset():
         return IssueCode.AMBIGUOUS_LOCAL_TIME  # repeated hour (DST fall back)
-    round_trip = early.astimezone(UTC).astimezone(tz).replace(tzinfo=None)
+    try:
+        round_trip = early.astimezone(UTC).astimezone(tz).replace(tzinfo=None)
+    except OverflowError:
+        return IssueCode.INVALID_DATETIME  # the UTC instant is outside year 1..9999
     if round_trip != naive:
         return IssueCode.AMBIGUOUS_LOCAL_TIME  # skipped hour (DST spring forward)
     return early
 
 
 def parse_datetime(value: str, fmt: str, store_tz: tzinfo) -> datetime | IssueCode:
-    """Return an aware datetime in UTC. Without an offset, the store timezone applies."""
+    """Return an aware datetime in UTC. Without an offset, the store timezone applies.
+
+    Total: instants that cannot be represented in UTC (year 1 or 9999 edges) are
+    ``invalid_datetime``, never an exception.
+    """
     try:
         parsed = datetime.strptime(value, fmt)  # noqa: DTZ007 - offset handled below
     except ValueError:
         return IssueCode.INVALID_DATETIME
-    if parsed.tzinfo is not None:
-        return parsed.astimezone(UTC)
-    local = localize(parsed, store_tz)
-    if isinstance(local, IssueCode):
-        return local
-    return local.astimezone(UTC)
+    try:
+        if parsed.tzinfo is not None:
+            return parsed.astimezone(UTC)
+        local = localize(parsed, store_tz)
+        if isinstance(local, IssueCode):
+            return local
+        return local.astimezone(UTC)
+    except OverflowError:
+        return IssueCode.INVALID_DATETIME
 
 
 def _strip_tokens(text: str, tokens: tuple[str, ...]) -> str:
@@ -94,15 +106,16 @@ def parse_decimal(value: str, number: NumberFormat) -> Decimal | IssueCode:
 
 
 def to_minor_units(amount: Decimal) -> int | IssueCode:
-    """Major units (naira) to integer minor units (kobo), exactly. Sub-kobo is refused."""
-    with localcontext(DECIMAL_CONTEXT):
-        minor = amount * 100
-    if minor != minor.to_integral_value():
+    """Major units (naira) to integer minor units (kobo), exactly.
+
+    Total: sub-kobo precision is ``excess_precision``; anything above the bigint range
+    (or too large to multiply exactly) is ``quantity_out_of_range``. Never rounds.
+    """
+    _, fractional = significant_digits(amount)
+    if fractional > MAX_MINOR_DECIMALS:
         return IssueCode.EXCESS_PRECISION
-    if abs(minor) > MAX_MINOR:
+    minor = exact_product(amount, MINOR_PER_MAJOR)
+    # copy_abs, not abs(): abs() rounds to the ambient context precision.
+    if minor is None or minor.copy_abs() > MAX_MINOR:
         return IssueCode.QUANTITY_OUT_OF_RANGE
     return int(minor)
-
-
-def fractional_digits(value: Decimal) -> int:
-    return decimal_places(value)

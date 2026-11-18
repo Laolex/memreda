@@ -33,6 +33,7 @@ from memreda.ingestion.domain.validation import (
     InventoryCandidate,
     RowOutcome,
     SalesCandidate,
+    encode_line_id,
     evaluate,
 )
 from tests.fixtures.synthetic.builders import (
@@ -212,7 +213,11 @@ def test_blank_lines_are_reported_but_are_not_rows() -> None:
         on_blank=blanks.append,
     )
     assert result.profile.rows_total == 1
-    assert [b.code for b in blanks] == [IssueCode.BLANK_LINE_SKIPPED] * 2
+    # Two consecutive blank lines are one run: one issue, exact totals in the profile.
+    assert [b.code for b in blanks] == [IssueCode.BLANK_LINE_SKIPPED]
+    assert blanks[0].details == {"first_line": 4, "last_line": 5, "count": 2}
+    profile = result.profile.to_json()
+    assert (profile["blank_lines_skipped"], profile["blank_line_runs"]) == (2, 1)
 
 
 # ---------------------------------------------------------------- headers
@@ -335,7 +340,11 @@ def test_daily_rows_conflict_with_committed_data(active: ActiveIndex, code: str)
     ("active", "line_id", "code"),
     [
         (ActiveIndex(daily={(MILK, D1): BATCH}), True, "granularity_conflict"),
-        (ActiveIndex(line_ids={(D1, "R1\x1f1"): BATCH}), True, "conflicts_with_committed"),
+        (
+            ActiveIndex(line_ids={(D1, encode_line_id(["R1", "1"])): BATCH}),
+            True,
+            "conflicts_with_committed",
+        ),
         (ActiveIndex(unidentified_line_dates={D1: BATCH}), True, "overlapping_unidentified_lines"),
         (ActiveIndex(identified_line_dates={D1: BATCH}), False, "overlapping_unidentified_lines"),
         (ActiveIndex(unidentified_line_dates={D1: BATCH}), False, "overlapping_unidentified_lines"),
@@ -351,7 +360,9 @@ def test_lines_conflict_with_committed_data(active: ActiveIndex, line_id: bool, 
 
 
 def test_lines_with_ids_coexist_with_other_identified_lines() -> None:
-    active = ActiveIndex(identified_line_dates={D1: BATCH}, line_ids={(D1, "R9\x1f1"): BATCH})
+    active = ActiveIndex(
+        identified_line_dates={D1: BATCH}, line_ids={(D1, encode_line_id(["R9", "1"])): BATCH}
+    )
     [o] = lines(("R1", "1", "2026-03-01 10:00:00", "MILK-400G", "1", "100", "100"), active=active)
     assert o.accepted
 

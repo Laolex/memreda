@@ -20,6 +20,9 @@
 
 - Uploaded files are untrusted. Enforce a maximum size, an allowed media type,
   and an allowed encoding. Parse with streaming readers. Never execute content.
+- Resource limits apply per file: bytes, data rows, columns, cell length and
+  blank lines. Any untrusted number or date must produce a validation code,
+  never an unhandled exception (I-D17).
 - Spreadsheet formula injection: values starting with `=`, `+`, `-`, `@`, tab,
   or carriage return are stored as raw text. They are escaped when exported
   back to CSV or XLSX.
@@ -58,6 +61,13 @@
   `app.tenant_id`, set by the unit of work. Unset means no rows.
 - On the `ledger` schema the application role has INSERT and SELECT only.
 - The raw rows and source files tables are insert-only for the application role.
+- The filesystem object store (development and tests) keeps its root,
+  `.staging` and per-tenant directories at mode 0700, owned by the running
+  user, and objects at 0400, regardless of the process umask. Symlinked
+  directories are refused. Objects are published with an atomic hard link and
+  never replaced; the directory is fsynced afterwards. These are accident
+  guards, not immutability: anyone who can write to the volume can change a
+  file. Integrity is therefore verified by re-hashing before use (I-D1).
 
 ## Secrets and configuration
 

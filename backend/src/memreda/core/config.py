@@ -49,11 +49,14 @@ class Settings(BaseSettings):
 
     # Local object storage for uploaded source files (an S3 adapter is pending, D-8).
     object_store_path: Path = Path("var/objects")
-    # Ingestion limits. Initial defaults; not based on measurement.
-    ingest_max_file_bytes: int = Field(default=52_428_800, ge=1, le=1_073_741_824)
-    ingest_max_rows: int = Field(default=500_000, ge=1, le=5_000_000)
+    # Synchronous ingestion limits, chosen from measurements (docs/adr/0004). Validate and
+    # commit run inside one HTTP request, so raising these needs a new measurement, or the
+    # background-job design, first. Keep in step with ingestion.domain.csv_reader.Limits.
+    ingest_max_file_bytes: int = Field(default=10_485_760, ge=1, le=1_073_741_824)
+    ingest_max_rows: int = Field(default=10_000, ge=1, le=5_000_000)
     ingest_max_columns: int = Field(default=200, ge=1, le=2_000)
     ingest_max_cell_chars: int = Field(default=4_096, ge=1, le=100_000)
+    ingest_max_blank_lines: int = Field(default=10_000, ge=0, le=1_000_000)
 
     @model_validator(mode="after")
     def _dev_auth_only_outside_prod(self) -> Self:

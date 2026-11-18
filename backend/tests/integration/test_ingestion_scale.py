@@ -103,30 +103,59 @@ def test_keyed_memory_is_bounded_per_identity_key(tmp_path: Path) -> None:
     assert peak / n < 1_000, f"{peak / n:.0f} bytes per row"
 
 
-@pytest.mark.invariant("I-D4")
-def test_twenty_thousand_rows_end_to_end(api: Api) -> None:
+def synthetic_daily_file(rows: int) -> bytes:
+    start = date(2024, 1, 1)
+    lines = [SYNTHETIC_BANNER, ",".join(DAILY_HEADER)]
+    for i in range(rows):
+        day = (start + timedelta(days=i // len(SKUS))).strftime("%d/%m/%Y")
+        lines.append(f"{day},{SKUS[i % len(SKUS)]},2,,")
+    return ("\r\n".join(lines) + "\r\n").encode()
+
+
+@pytest.fixture
+def shop(api: Api) -> dict[str, str]:
     store = api.store()
     for sku in SKUS:
         api.product(sku)
-    profile = api.profile(daily_profile(number={"decimal_separator": "."}))
-    start = date(2024, 1, 1)
-    lines = [SYNTHETIC_BANNER, ",".join(DAILY_HEADER)]
-    for d in range(400):
-        day = (start + timedelta(days=d)).strftime("%d/%m/%Y")
-        lines.extend(f"{day},{sku},2,," for sku in SKUS)
-    content = ("\r\n".join(lines) + "\r\n").encode()
+    return {
+        "store": store,
+        "profile": api.profile(daily_profile(number={"decimal_separator": "."})),
+    }
+
+
+@pytest.mark.invariant("I-D4")
+def test_a_file_at_the_synchronous_row_limit_validates_and_commits(
+    api: Api, shop: dict[str, str]
+) -> None:
+    """Regression guard at the configured limit (10,000 rows), not a performance claim."""
+    rows = Limits().max_rows
+    content = synthetic_daily_file(rows)
+    assert len(content) < Limits().max_file_bytes
 
     started = time.perf_counter()
-    batch = api.upload(store, profile, content)
+    batch = api.upload(shop["store"], shop["profile"], content)
     validated = api.validate(batch["id"])
     after_validate = time.perf_counter()
     committed = api.commit(batch["id"], validated["latest_run"])
     finished = time.perf_counter()
 
-    assert validated["latest_validation"]["rows_accepted"] == 20_000
-    assert committed["observations_created"] == 20_000
+    assert validated["latest_validation"]["rows_accepted"] == rows
+    assert committed["observations_created"] == rows
     print(
-        f"\n20k rows: validate {after_validate - started:.1f}s, "
+        f"\n{rows} rows: validate {after_validate - started:.1f}s, "
         f"commit {finished - after_validate:.1f}s"
     )
-    assert finished - started < 120, "regression guard: 20k rows took over 2 minutes"
+    assert finished - started < 120, "regression guard: the row limit took over 2 minutes"
+
+
+def test_one_row_over_the_synchronous_limit_fails_the_file_quickly(
+    api: Api, shop: dict[str, str]
+) -> None:
+    content = synthetic_daily_file(Limits().max_rows + 1)
+    batch = api.upload(shop["store"], shop["profile"], content)
+    started = time.perf_counter()
+    failed = api.validate(batch["id"])
+    assert (failed["state"], failed["failure_code"]) == ("failed", "too_many_rows")
+    assert time.perf_counter() - started < 60  # stops reading at the first excess row
+    [issue] = api.issues(batch["id"])
+    assert issue["details"]["limit"] == Limits().max_rows

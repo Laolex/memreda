@@ -8,6 +8,8 @@ the result differs from the validation run the analyst reviewed.
 
 from __future__ import annotations
 
+import hashlib
+import logging
 import re
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import AbstractContextManager
@@ -60,6 +62,8 @@ from memreda.ingestion.api import (
     fold_daily_sales,
     parse_profile,
 )
+
+logger = logging.getLogger("memreda.ingestion")
 
 ALLOWED_MEDIA_TYPES = frozenset({"text/csv", "application/vnd.ms-excel", "text/plain"})
 MAX_QUERY_DAYS = 366
@@ -170,14 +174,19 @@ class _Sink:
             self.sales.append(c)
         elif isinstance(c, InventoryCandidate) and self._write_inventory is not None:
             self.inventory.append(c)
+        self._flush_if_full()
+
+    def blank(self, issue: Issue) -> None:
+        self._issue(issue)
+        self._flush_if_full()
+
+    def _flush_if_full(self) -> None:
+        # Every buffer is bounded by FLUSH_EVERY, whichever event filled it.
         if (
             max(len(self.raw), len(self.issues), len(self.sales), len(self.inventory))
             >= FLUSH_EVERY
         ):
             self.flush()
-
-    def blank(self, issue: Issue) -> None:
-        self._issue(issue)
 
     def flush(self) -> None:
         # Raw rows first: observations reference them by foreign key.
@@ -322,6 +331,7 @@ class IngestionService:
     ) -> EvaluationResult:
         profile, store, source, snapshot = self._context(tx, batch)
         spec = profile.spec
+        self._verify_source_bytes(tx, source)
 
         def open_stream() -> AbstractContextManager[BinaryIO]:
             return tx.objects.open(source.storage_key)
@@ -352,6 +362,26 @@ class IngestionService:
         sink.flush()
         return result
 
+    def _verify_source_bytes(self, tx: IngestionPorts, source: SourceFile) -> None:
+        """Re-hash the stored bytes and compare with ``content_sha256`` (I-D1).
+
+        File permissions are an accident guard, not immutability: anyone with
+        write access to the object store (or its volume) could change a file. This
+        check makes that visible before any data derived from the file is used.
+        """
+        digest = hashlib.sha256()
+        with tx.objects.open(source.storage_key) as stream:
+            while chunk := stream.read(1 << 20):
+                digest.update(chunk)
+        if digest.hexdigest() != source.content_sha256:
+            logger.error("stored source file failed its integrity check: %s", source.id)
+            raise DomainError(
+                "source_file_integrity_failure",
+                500,
+                "Stored file does not match its recorded hash",
+                source_file_id=str(source.id),
+            )
+
     def _locked_batch(
         self, tx: IngestionPorts, batch_id: UUID, allowed: Sequence[BatchState]
     ) -> ImportBatch:
@@ -363,10 +393,20 @@ class IngestionService:
         return batch
 
     def _knowledge_time(self, tx: IngestionPorts, store_id: UUID) -> datetime:
-        """Monotonic per store, so an as-of answer never changes later (I-D11)."""
+        """The logical ingestion time (``recorded_at``) of a commit or retraction.
+
+        Called while holding the store's exclusive lock, so values are strictly
+        increasing per store. If the clock has not moved past the store's last
+        knowledge time (same microsecond, or the clock stepped backwards) the next
+        value is ``last + 1 microsecond``. See ADR 0004, "Knowledge time".
+        """
         now = self._clock.now()
         last = tx.ingestion.last_knowledge_time(store_id)
-        return now if last is None or now > last else last + _KNOWLEDGE_TICK
+        if last is None or now > last:
+            return now
+        if now < last:
+            logger.warning("clock is behind the store's last knowledge time; using last + 1us")
+        return last + _KNOWLEDGE_TICK
 
     # ---------------------------------------------------------------- validate
     def validate(self, actor: Actor, batch_id: UUID) -> BatchView:
@@ -612,12 +652,16 @@ class IngestionService:
         as_of: datetime | None,
     ) -> DailySalesResult:
         require_roles(actor, READ_ROLES)
+        # as_of is a *logical ingestion time* (see ADR 0004): it selects batches by their
+        # recorded_at. It must be strictly earlier than this reader's clock reading, so any
+        # commit that starts after this read is stamped later than as_of and can never
+        # change the answer. Omitted as_of means "the latest instant before now".
         now = self._clock.now()
-        knowledge = as_of if as_of is not None else now
+        knowledge = as_of if as_of is not None else now - _KNOWLEDGE_TICK
         if knowledge.utcoffset() is None:
             raise Invalid("invalid_as_of", "as_of must include a UTC offset")
-        if knowledge > now:
-            raise Invalid("as_of_in_future", "as_of cannot be in the future")
+        if knowledge >= now:
+            raise Invalid("as_of_in_future", "as_of must be earlier than the current time")
         if start > end or (end - start).days + 1 > MAX_QUERY_DAYS:
             raise Invalid("invalid_date_range", f"from <= to, at most {MAX_QUERY_DAYS} days")
         products = list(dict.fromkeys(product_ids))
@@ -628,8 +672,11 @@ class IngestionService:
                 raise NotFound("store")
             if tx.catalog.products_exist(products) != set(products):
                 raise NotFound("product")
-            # Shared lock: waits for an in-flight commit or retraction of this
-            # store, so a fixed as_of always gives the same answer (I-D11).
+            # Shared lock, taken before any observation query: waits for an in-flight
+            # commit or retraction of this store (or fails with a retryable 409 after
+            # lock_timeout). The unit of work is READ COMMITTED, so the statements below
+            # get a fresh snapshot after the wait and see that commit. Together with the
+            # strict as_of rule this makes the answer for a fixed as_of final (I-D11).
             tx.ingestion.lock_store(store_id, exclusive=False)
             entries = fold_daily_sales(
                 product_ids=products,

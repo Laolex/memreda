@@ -150,4 +150,9 @@ def count_rows(engine: Engine, tenant: UUID, table: str) -> int:
 
 
 # Shared HTTP fixtures for catalog and ingestion tests.
-from tests.integration.ingestion_support import api, client, clock  # noqa: E402, F401
+from tests.integration.ingestion_support import (  # noqa: E402, F401
+    api,
+    client,
+    clock,
+    settings_overrides,
+)

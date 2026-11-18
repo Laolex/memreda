@@ -216,8 +216,7 @@ async def upload(
     declared = request.headers.get("content-length")
     if declared is not None and declared.isdigit() and int(declared) > limit:
         raise DomainError("file_too_large", 413, "File too large", limit_bytes=limit)
-    staging_dir: Path = request.app.state.upload_staging_dir
-    staging_dir.mkdir(parents=True, exist_ok=True)
+    staging_dir: Path = request.app.state.prepare_upload_staging()
     with tempfile.NamedTemporaryFile(dir=staging_dir) as staging:
         digest, size = hashlib.sha256(), 0
         async for chunk in request.stream():

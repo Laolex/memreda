@@ -56,7 +56,16 @@ the UI. If a concept is missing, add it here before using it.
 - **BatchRetraction**: withdraws a committed batch from knowledge times at or
   after its `recorded_at`. Nothing is deleted.
 - **Knowledge time**: `recorded_at` of an observation = `committed_at` of its
-  batch; strictly increasing per store.
+  batch; strictly increasing per store. It is a *logical ingestion time*
+  stamped under the store's exclusive lock; the rows become visible to other
+  transactions slightly later, when the transaction ends.
+- **as_of** (`K`): a knowledge time chosen by a reader. The answer for K is the
+  set of batches with `recorded_at <= K` that are not retracted at or before K.
+  K must be strictly earlier than the reader's clock reading. If omitted it is
+  the latest instant before now, and the response states it.
+- **Blank line run**: consecutive empty lines in a source file. Blank lines are
+  not RawRows; they are summarized (first and last line, count) in at most 100
+  itemized issues plus one summary issue, with exact totals in the QualityProfile.
 
 ## Value provenance
 

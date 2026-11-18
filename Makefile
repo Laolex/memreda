@@ -17,7 +17,7 @@ PYTEST   := $(UV_RUN) pytest $(if $(K),-k "$(K)",) $(ARGS)
 COMPOSE  := docker compose
 
 .PHONY: help install env db-up db-down db-migrate test test-unit test-property \
-        test-integration lint format typecheck verify run
+        test-integration measure-ingestion lint format typecheck verify run
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-17s %s\n", $$1, $$2}'
@@ -48,6 +48,9 @@ test-property: ## Hypothesis property tests
 
 test-integration: _require-env ## Integration tests against PostgreSQL (needs make db-up)
 	$(PYTEST) tests/integration
+
+measure-ingestion: _require-env ## Time synchronous ingestion at several sizes (prints MEASURE lines)
+	cd $(BACKEND) && MEMREDA_MEASURE_INGESTION=1 uv run --locked $(UV_ENV) pytest tests/integration/test_ingestion_measure.py -s -q -p no:cacheprovider
 
 lint: ## Ruff lint + format check + import boundary contracts
 	$(UV_RUN) ruff check .

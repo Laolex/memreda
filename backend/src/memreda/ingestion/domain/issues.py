@@ -23,6 +23,7 @@ class IssueCode(StrEnum):
     TOO_MANY_ROWS = "too_many_rows"
     TOO_MANY_COLUMNS = "too_many_columns"
     NO_DATA_ROWS = "no_data_rows"
+    TOO_MANY_BLANK_LINES = "too_many_blank_lines"
 
     # Row level errors: the row is rejected.
     WRONG_COLUMN_COUNT = "wrong_column_count"
@@ -58,6 +59,7 @@ class IssueCode(StrEnum):
     ZERO_QUANTITY_ROW = "zero_quantity_row"
     ZERO_ON_HAND = "zero_on_hand"
     BLANK_LINE_SKIPPED = "blank_line_skipped"
+    BLANK_LINES_SUMMARIZED = "blank_lines_summarized"
 
 
 FILE_LEVEL_CODES = frozenset(
@@ -70,6 +72,7 @@ FILE_LEVEL_CODES = frozenset(
         IssueCode.TOO_MANY_ROWS,
         IssueCode.TOO_MANY_COLUMNS,
         IssueCode.NO_DATA_ROWS,
+        IssueCode.TOO_MANY_BLANK_LINES,
     }
 )
 _WARNINGS = frozenset({IssueCode.REVENUE_PRICE_MISMATCH})
@@ -80,6 +83,7 @@ _INFOS = frozenset(
         IssueCode.ZERO_QUANTITY_ROW,
         IssueCode.ZERO_ON_HAND,
         IssueCode.BLANK_LINE_SKIPPED,
+        IssueCode.BLANK_LINES_SUMMARIZED,
     }
 )
 

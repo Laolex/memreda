@@ -85,6 +85,7 @@ def ingestion_limits(settings: Settings) -> Limits:
         max_rows=settings.ingest_max_rows,
         max_columns=settings.ingest_max_columns,
         max_cell_chars=settings.ingest_max_cell_chars,
+        max_blank_lines=settings.ingest_max_blank_lines,
     )
 
 
@@ -134,7 +135,7 @@ def create_app(
         decision_unit_of_work(settings, db_engine), clock
     )
     objects = FilesystemObjectStore(settings.object_store_path)
-    app.state.upload_staging_dir = objects.staging
+    app.state.prepare_upload_staging = objects.ensure_staging_dir
     app.state.catalog = CatalogService(catalog_unit_of_work(settings, db_engine), clock)
     app.state.ingestion = IngestionService(
         ingestion_unit_of_work(settings, db_engine, objects), clock, ingestion_limits(settings)
