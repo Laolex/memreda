@@ -212,9 +212,14 @@ def create_product(body: ProductIn, actor: CurrentActor, request: Request) -> Pr
 
 @router.get("/products", response_model=list[ProductOut])
 def list_products(
-    actor: CurrentActor, request: Request, after: str | None = None, limit: Limit = 100
+    actor: CurrentActor,
+    request: Request,
+    after: str | None = None,
+    limit: Limit = 100,
+    q: Annotated[str | None, Query(max_length=100)] = None,
 ) -> list[ProductOut]:
-    return [ProductOut.of(p) for p in _svc(request).list_products(actor, after, limit)]
+    """Products by SKU order. ``q`` matches SKU, name or alias text (case-insensitive)."""
+    return [ProductOut.of(p) for p in _svc(request).list_products(actor, after, limit, q)]
 
 
 @router.get("/products/{product_id}", response_model=ProductOut)

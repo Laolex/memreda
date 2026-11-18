@@ -8,6 +8,7 @@ the result differs from the validation run the analyst reviewed.
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import logging
 import re
@@ -30,6 +31,7 @@ from memreda.application.common import (
     NotFound,
     page_size,
     require_roles,
+    resolve_knowledge_time,
 )
 from memreda.application.unit_of_work import IngestionPorts, UnitOfWork
 from memreda.catalog.api import CatalogSnapshot, Store
@@ -38,13 +40,18 @@ from memreda.core.errors import DomainError
 from memreda.core.identity import Actor
 from memreda.ingestion.api import (
     CONFLICT_CODES,
+    ORIGIN_UPLOAD,
     ActiveIndex,
+    BatchDetail,
     BatchState,
+    BatchSummary,
     CoverageClaim,
     CoverageRecord,
     DailySalesEntry,
+    DatasetKind,
     EvaluationResult,
     FileLevelError,
+    HistoryEvent,
     ImportBatch,
     InventoryCandidate,
     Issue,
@@ -52,15 +59,19 @@ from memreda.ingestion.api import (
     MappingProfile,
     RowIssueRecord,
     RowOutcome,
+    RunFacts,
     SalesCandidate,
     Severity,
     SourceFile,
     TraceRecord,
+    UnresolvedReference,
     ValidationRun,
+    build_events,
     check_coverage_claim,
     evaluate,
     fold_daily_sales,
     parse_profile,
+    read_header,
 )
 
 logger = logging.getLogger("memreda.ingestion")
@@ -96,6 +107,27 @@ class CommitResult:
     observations_created: int
     coverage: CoverageRecord | None
     coverage_dates_without_rows: tuple[date, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class BatchHistory:
+    """A batch with its validation runs and its events in time order."""
+
+    detail: BatchDetail
+    events: list[HistoryEvent]
+
+
+@dataclass(frozen=True, slots=True)
+class BatchPage:
+    items: list[BatchSummary]
+    next_cursor: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class RawRowView:
+    line_number: int
+    header: tuple[str, ...] | None
+    cells: tuple[str, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -249,7 +281,12 @@ class IngestionService:
 
     # ---------------------------------------------------------------- upload
     def upload(
-        self, actor: Actor, store_id: UUID, profile_id: UUID, staged: StagedUpload
+        self,
+        actor: Actor,
+        store_id: UUID,
+        profile_id: UUID,
+        staged: StagedUpload,
+        origin: str = ORIGIN_UPLOAD,
     ) -> ImportBatch:
         require_roles(actor, WRITE_ROLES)
         if staged.media_type not in ALLOWED_MEDIA_TYPES:
@@ -307,6 +344,7 @@ class IngestionService:
                 created_by=actor.subject,
                 created_at=now,
                 updated_at=now,
+                origin=origin,
             )
             tx.ingestion.add_batch(batch)
         return batch
@@ -652,16 +690,8 @@ class IngestionService:
         as_of: datetime | None,
     ) -> DailySalesResult:
         require_roles(actor, READ_ROLES)
-        # as_of is a *logical ingestion time* (see ADR 0004): it selects batches by their
-        # recorded_at. It must be strictly earlier than this reader's clock reading, so any
-        # commit that starts after this read is stamped later than as_of and can never
-        # change the answer. Omitted as_of means "the latest instant before now".
-        now = self._clock.now()
-        knowledge = as_of if as_of is not None else now - _KNOWLEDGE_TICK
-        if knowledge.utcoffset() is None:
-            raise Invalid("invalid_as_of", "as_of must include a UTC offset")
-        if knowledge >= now:
-            raise Invalid("as_of_in_future", "as_of must be earlier than the current time")
+        # as_of is a *logical ingestion time* (see ADR 0004).
+        knowledge = resolve_knowledge_time(self._clock.now(), as_of)
         if start > end or (end - start).days + 1 > MAX_QUERY_DAYS:
             raise Invalid("invalid_date_range", f"from <= to, at most {MAX_QUERY_DAYS} days")
         products = list(dict.fromkeys(product_ids))
@@ -690,6 +720,113 @@ class IngestionService:
             )
         return DailySalesResult(knowledge, entries)
 
+    # ---------------------------------------------------------------- lists and history
+    def list_batches(
+        self,
+        actor: Actor,
+        *,
+        store_id: UUID | None,
+        states: Sequence[str] | None,
+        cursor: str | None,
+        limit: int,
+    ) -> BatchPage:
+        require_roles(actor, READ_ROLES)
+        wanted: list[BatchState] | None = None
+        if states:
+            try:
+                wanted = [BatchState(state) for state in states]
+            except ValueError:
+                raise Invalid("invalid_state_filter", "Unknown batch state") from None
+        before = _parse_cursor(cursor)
+        size = page_size(limit)
+        with self._uow.transaction(actor.tenant_id) as tx:
+            if store_id is not None and tx.catalog.get_store(store_id) is None:
+                raise NotFound("store")
+            items = tx.ingestion.list_batch_summaries(
+                store_id=store_id, states=wanted, before=before, limit=size
+            )
+        last = items[-1].batch if len(items) == size else None
+        return BatchPage(items, _make_cursor(last) if last is not None else None)
+
+    def get_batch_history(self, actor: Actor, batch_id: UUID) -> BatchHistory:
+        require_roles(actor, READ_ROLES)
+        with self._uow.transaction(actor.tenant_id) as tx:
+            summary = tx.ingestion.get_batch_summary(batch_id)
+            if summary is None:
+                raise NotFound("import_batch")
+            runs = tx.ingestion.list_validation_runs(batch_id)
+        batch = summary.batch
+        events = build_events(
+            origin=batch.origin,
+            state=batch.state.value,
+            original_filename=batch.original_filename,
+            created_by=batch.created_by,
+            created_at=batch.created_at,
+            updated_at=batch.updated_at,
+            committed_at=batch.committed_at,
+            committed_by=batch.committed_by,
+            runs=[
+                RunFacts(
+                    r.run_number,
+                    r.outcome,
+                    r.rows_total,
+                    r.rows_accepted,
+                    r.rows_rejected,
+                    r.created_by,
+                    r.created_at,
+                )
+                for r in runs
+            ],
+            retraction=(
+                (
+                    summary.retraction.recorded_at,
+                    summary.retraction.retracted_by,
+                    summary.retraction.reason,
+                )
+                if summary.retraction
+                else None
+            ),
+        )
+        return BatchHistory(BatchDetail(summary, runs), events)
+
+    def raw_row(self, actor: Actor, batch_id: UUID, line_number: int) -> RawRowView:
+        """The stored cells of one source line, with the file's header names."""
+        require_roles(actor, READ_ROLES)
+        with self._uow.transaction(actor.tenant_id) as tx:
+            batch = tx.ingestion.get_batch(batch_id)
+            if batch is None:
+                raise NotFound("import_batch")
+            cells = tx.ingestion.get_raw_row(batch_id, line_number)
+            if cells is None:
+                raise NotFound("raw_row")
+            profile, _store, source, _snapshot = self._context(tx, batch)
+            header = None
+            try:
+                found = read_header(
+                    lambda: tx.objects.open(source.storage_key), profile.spec.file, self.limits
+                )
+                header = found.names if found is not None else None
+            except OSError:
+                header = None  # the object store is unavailable: show the cells without names
+        return RawRowView(line_number, header, cells)
+
+    def list_profiles(
+        self, actor: Actor, *, kind: DatasetKind | None, latest_only: bool
+    ) -> list[MappingProfile]:
+        require_roles(actor, READ_ROLES)
+        with self._uow.transaction(actor.tenant_id) as tx:
+            return tx.ingestion.list_profiles(kind=kind, latest_only=latest_only)
+
+    def unresolved_references(
+        self, actor: Actor, store_id: UUID | None
+    ) -> list[UnresolvedReference]:
+        """Catalog problems found by the latest validation of batches not yet committed."""
+        require_roles(actor, READ_ROLES)
+        with self._uow.transaction(actor.tenant_id) as tx:
+            if store_id is not None and tx.catalog.get_store(store_id) is None:
+                raise NotFound("store")
+            return tx.ingestion.unresolved_references(store_id, 200)
+
     def trace(self, actor: Actor, observation_id: UUID) -> TraceRecord:
         require_roles(actor, READ_ROLES)
         with self._uow.transaction(actor.tenant_id) as tx:
@@ -697,6 +834,26 @@ class IngestionService:
         if record is None:
             raise NotFound("observation")
         return record
+
+
+def _make_cursor(batch: ImportBatch) -> str:
+    """An opaque, URL-safe page token (base64url of ``<created_at>|<id>``)."""
+    raw = f"{batch.created_at.isoformat()}|{batch.id}"
+    return base64.urlsafe_b64encode(raw.encode("ascii")).decode("ascii").rstrip("=")
+
+
+def _parse_cursor(cursor: str | None) -> tuple[datetime, UUID] | None:
+    if cursor is None:
+        return None
+    try:
+        raw = base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4)).decode("ascii")
+        stamp, _, ident = raw.partition("|")
+        at = datetime.fromisoformat(stamp)
+        if at.utcoffset() is None:
+            raise ValueError("naive")
+        return at, UUID(ident)
+    except ValueError:  # includes binascii.Error and UnicodeDecodeError
+        raise Invalid("invalid_cursor", "The page cursor is not valid") from None
 
 
 def _days(start: date, end: date) -> Iterator[date]:

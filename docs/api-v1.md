@@ -46,6 +46,26 @@ Any write by an actor whose tenant has not been provisioned: 409
 | `GET /daily-sales` | `store_id`, `product_id` (repeat, ≤ 100), `from`, `to` (≤ 366 days), `as_of?` (with offset; strictly earlier than now; default is the latest instant before now, echoed in the response) | 200 `{as_of, store_id, entries}` (see data-contracts.md) | 404 store/product, 409 `transaction_conflict` (retryable: a commit of this store held the lock longer than the lock timeout), 422 `as_of_in_future` / `invalid_date_range` / `invalid_as_of` |
 | `GET /observations/{id}/trace` | | 200 observation, raw row (line number, exact cells), batch, profile version and hash, source file hash | 404 |
 
+## Data Workspace read models (task 04, ADR 0005)
+
+Read-only; all need a viewer-or-higher role. Responses are the generated
+OpenAPI schema (`frontend/src/api/schema.d.ts` is generated from it).
+
+| Method and path | Purpose |
+|---|---|
+| `GET /me` | Caller identity, roles, tenant `{id, name, data_origin: live\|demonstration}` |
+| `GET /catalog/summary` | Counts and status for the Command Center |
+| `GET /catalog/findings` | Catalog validation findings (e.g. products without conversions or supplier terms) |
+| `GET /products?q=` | Substring search over SKU, name and normalized alias; LIKE wildcards are escaped; no fuzzy matching |
+| `GET /products/{id}/supplier-terms` | Supplier terms and lead times for one product |
+| `GET /mapping-profiles` | Profiles, latest version per name by default |
+| `GET /import-batches` | Batch list with `origin` (`upload`\|`seed`), state, counts; opaque base64url `after` cursor |
+| `GET /import-batches/{id}` | Detail: source file hash, runs, events (commit, withdrawal), `latest_validation` including quality profile |
+| `GET /import-batches/{id}/raw-rows/{line}` | Exact raw cells of one source line |
+| `GET /issue-codes` | Catalogue of issue codes with plain-language title, explanation, level |
+| `GET /ingestion/unresolved-references` | Source values not yet resolved to a product (for alias resolution) |
+| `GET /data-quality` | Coverage per store and product over a window (at most 366 days, 500 products) and `as_of`: observed, observed-zero and missing days, rejected and duplicate counts, potentially censored days, warnings. Missing days are reported as `missing`, never as zero |
+
 ## Decisions (ADR 0001, unchanged)
 
 `POST /recommendations/{id}/decisions` with `Idempotency-Key`.

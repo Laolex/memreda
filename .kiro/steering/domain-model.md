@@ -147,3 +147,10 @@ possibly censored.
   the suffix `_minor` and has a sibling `currency` field.
 - Use `business_date` for local dates and `*_at` for UTC instants.
 - Never call a sales observation "demand" in code.
+
+## Data origin (task 04)
+
+- **Tenant.data_origin**: `live` or `demonstration`. Demonstration tenants hold
+  seeded data only and are labelled in the UI.
+- **ImportBatch.origin**: `upload` or `seed`. `seed` is allowed only in a
+  demonstration tenant (database trigger).

@@ -259,3 +259,9 @@ found defects (see ADR 0004, "Hardening decisions"):
 - Task 10 note: the earlier line "Measure the duration for a synthetic 500k-row file" was
   not carried out; the measured sizes are 5,000 to 40,000 rows (ADR 0004).
 - Tasks 16-17 (frontend) are still not started.
+
+## Status after task 04 (Data Workspace)
+Tasks 16-17 (frontend scaffold, import UI) are done as part of task 04, with a
+wider scope (five pages). See `docs/adr/0005-data-workspace.md`. Unit tests use
+Vitest with a stubbed `fetch` (test doubles only); Playwright covers the
+upload, review, commit, history, withdrawal flow against the real backend.

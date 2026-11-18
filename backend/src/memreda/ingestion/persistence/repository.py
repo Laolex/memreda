@@ -28,6 +28,7 @@ from sqlalchemy import (
     Table,
     Text,
     Uuid,
+    and_,
     func,
     insert,
     select,
@@ -42,7 +43,9 @@ from memreda.core.decimal import decimal_str
 from memreda.core.errors import TransactionConflict
 from memreda.ingestion.api import (
     ActiveIndex,
+    BatchRollupRow,
     BatchState,
+    BatchSummary,
     CoverageRecord,
     DatasetKind,
     ImportBatch,
@@ -52,12 +55,15 @@ from memreda.ingestion.api import (
     IssueCode,
     MappingProfile,
     MappingProfileSpec,
+    RetractionRecord,
     RowIssueRecord,
+    RunSummary,
     SalesAggregate,
     SalesCandidate,
     Severity,
     SourceFile,
     TraceRecord,
+    UnresolvedReference,
     ValidationRun,
     raw_row_id,
 )
@@ -112,6 +118,7 @@ import_batch = Table(
     _ts("updated_at"),
     _ts("committed_at", True),
     Column("committed_by", Text),
+    Column("origin", Text),
 )
 raw_row = Table(
     "raw_row",
@@ -253,6 +260,7 @@ def _batch(m: Any) -> ImportBatch:
         committed_at=m["committed_at"],
         committed_by=m["committed_by"],
         failure_code=m["failure_code"],
+        origin=m["origin"],
     )
 
 
@@ -373,6 +381,7 @@ class SqlIngestionRepository:
                 created_by=b.created_by,
                 created_at=b.created_at,
                 updated_at=b.updated_at,
+                origin=b.origin,
             )
         )
 
@@ -673,6 +682,246 @@ class SqlIngestionRepository:
             self._params(store=store_id, start=start, end=end, exclude=exclude_batch),
         )
         return set(rows.scalars())
+
+    # ---------------------------------------------------------------- read models
+    def _batch_summary(self, m: Any) -> BatchSummary:
+        run = None
+        if m["run_number"] is not None:
+            run = RunSummary(
+                m["run_number"],
+                m["run_outcome"],
+                m["run_rows_total"],
+                m["run_rows_accepted"],
+                m["run_rows_rejected"],
+                m["run_rows_with_warnings"],
+                m["run_result_sha256"],
+                m["run_by"],
+                m["run_at"],
+            )
+        retraction = None
+        if m["retracted_at"] is not None:
+            retraction = RetractionRecord(
+                m["retraction_reason"], m["retracted_by"], m["retracted_at"]
+            )
+        return BatchSummary(
+            batch=_batch(m),
+            source_sha256=m["source_sha256"],
+            source_byte_size=m["source_size"],
+            profile_name=m["profile_name"],
+            profile_version=m["profile_version"],
+            profile_spec_sha256=m["profile_spec_sha256"],
+            latest_run=run,
+            retraction=retraction,
+        )
+
+    _SUMMARY_SELECT = (
+        "SELECT b.*, f.content_sha256 AS source_sha256, f.byte_size AS source_size,"
+        " p.name AS profile_name, p.version AS profile_version,"
+        " p.spec_sha256 AS profile_spec_sha256,"
+        " v.run_number, v.outcome AS run_outcome, v.rows_total AS run_rows_total,"
+        " v.rows_accepted AS run_rows_accepted, v.rows_rejected AS run_rows_rejected,"
+        " v.rows_with_warnings AS run_rows_with_warnings, v.result_sha256 AS run_result_sha256,"
+        " v.created_by AS run_by, v.created_at AS run_at,"
+        " r.reason AS retraction_reason, r.retracted_by, r.recorded_at AS retracted_at"
+        " FROM ingestion.import_batch b"
+        " JOIN ingestion.source_file f ON f.tenant_id = b.tenant_id AND f.id = b.source_file_id"
+        " JOIN ingestion.mapping_profile p ON p.tenant_id = b.tenant_id AND p.id = b.profile_id"
+        " LEFT JOIN ingestion.validation_run v ON v.tenant_id = b.tenant_id"
+        "  AND v.batch_id = b.id AND v.run_number = b.latest_run"
+        " LEFT JOIN ingestion.batch_retraction r ON r.tenant_id = b.tenant_id"
+        "  AND r.batch_id = b.id"
+    )
+
+    def list_batch_summaries(
+        self,
+        *,
+        store_id: UUID | None,
+        states: Sequence[BatchState] | None,
+        before: tuple[datetime, UUID] | None,
+        limit: int,
+    ) -> list[BatchSummary]:
+        where = ["b.tenant_id = :tenant"]
+        params: dict[str, Any] = {"tenant": self._t, "n": limit}
+        if store_id is not None:
+            where.append("b.store_id = :store")
+            params["store"] = store_id
+        if states:
+            where.append("b.state = ANY(:states)")
+            params["states"] = [state.value for state in states]
+        if before is not None:
+            where.append("(b.created_at, b.id) < (:before_at, :before_id)")
+            params["before_at"], params["before_id"] = before
+        rows = self._conn.execute(
+            text(
+                f"{self._SUMMARY_SELECT} WHERE {' AND '.join(where)}"
+                " ORDER BY b.created_at DESC, b.id DESC LIMIT :n"
+            ),
+            params,
+        )
+        return [self._batch_summary(r._mapping) for r in rows]
+
+    def get_batch_summary(self, batch_id: UUID) -> BatchSummary | None:
+        row = self._conn.execute(
+            text(f"{self._SUMMARY_SELECT} WHERE b.tenant_id = :tenant AND b.id = :id"),
+            {"tenant": self._t, "id": batch_id},
+        ).first()
+        return self._batch_summary(row._mapping) if row else None
+
+    def list_validation_runs(self, batch_id: UUID) -> list[ValidationRun]:
+        c = validation_run.c
+        rows = self._conn.execute(
+            select(validation_run)
+            .where(c.tenant_id == self._t, c.batch_id == batch_id)
+            .order_by(c.run_number)
+        )
+        return [
+            ValidationRun(
+                m["batch_id"],
+                m["run_number"],
+                m["outcome"],
+                m["rows_total"],
+                m["rows_accepted"],
+                m["rows_rejected"],
+                m["rows_with_warnings"],
+                m["result_sha256"],
+                m["profile"],
+                m["created_by"],
+                m["created_at"],
+            )
+            for m in (r._mapping for r in rows)
+        ]
+
+    def get_raw_row(self, batch_id: UUID, line_number: int) -> tuple[str, ...] | None:
+        c = raw_row.c
+        cells = self._conn.execute(
+            select(c.cells).where(
+                c.tenant_id == self._t, c.batch_id == batch_id, c.line_number == line_number
+            )
+        ).scalar()
+        return tuple(cells) if cells is not None else None
+
+    def list_profiles(self, *, kind: DatasetKind | None, latest_only: bool) -> list[MappingProfile]:
+        c = mapping_profile.c
+        stmt = select(mapping_profile).where(c.tenant_id == self._t)
+        if kind is not None:
+            stmt = stmt.where(c.dataset_kind == kind.value)
+        if latest_only:
+            newest = (
+                select(c.name.label("name"), func.max(c.version).label("version"))
+                .where(c.tenant_id == self._t)
+                .group_by(c.name)
+                .subquery()
+            )
+            stmt = stmt.join(newest, and_(c.name == newest.c.name, c.version == newest.c.version))
+        stmt = stmt.order_by(c.name, c.version.desc())
+        return [_profile(r._mapping) for r in self._conn.execute(stmt)]
+
+    def unresolved_references(self, store_id: UUID | None, limit: int) -> list[UnresolvedReference]:
+        store_filter = " AND b.store_id = :store" if store_id is not None else ""
+        params: dict[str, Any] = {"tenant": self._t, "n": limit}
+        if store_id is not None:
+            params["store"] = store_id
+        rows = self._conn.execute(
+            text(
+                "SELECT i.code, i.column_name, i.raw_value, count(*) AS n,"
+                " min(i.line_number) AS first_line, array_agg(DISTINCT i.batch_id) AS batches"
+                " FROM ingestion.row_issue i JOIN ingestion.import_batch b"
+                "  ON b.tenant_id = i.tenant_id AND b.id = i.batch_id"
+                "  AND b.latest_run = i.run_number"
+                " WHERE i.tenant_id = :tenant AND b.state IN ('uploaded', 'validated')"
+                f"{store_filter}"
+                " AND i.code IN ('unknown_product', 'ambiguous_product', 'unknown_unit',"
+                "  'non_integer_discrete_quantity')"
+                " GROUP BY i.code, i.column_name, i.raw_value"
+                " ORDER BY n DESC, i.code, i.raw_value LIMIT :n"
+            ),
+            params,
+        )
+        return [
+            UnresolvedReference(
+                r.code,
+                r.column_name,
+                r.raw_value,
+                r.n,
+                r.first_line,
+                tuple(sorted(r.batches, key=str)),
+            )
+            for r in rows
+        ]
+
+    def observed_extent(self, store_id: UUID, as_of: datetime) -> tuple[date, date] | None:
+        row = self._conn.execute(
+            text(
+                "SELECT min(o.business_date) AS first_day, max(o.business_date) AS last_day"
+                " FROM ingestion.sales_observation o"
+                " WHERE o.tenant_id = :tenant AND o.store_id = :store"
+                f" AND o.batch_id IN ({_ACTIVE_AS_OF})"
+            ),
+            self._params(store=store_id, as_of=as_of),
+        ).one()
+        if row.first_day is None:
+            return None
+        return row.first_day, row.last_day
+
+    def coverage_records_as_of(
+        self, store_id: UUID, start: date, end: date, as_of: datetime
+    ) -> list[CoverageRecord]:
+        rows = self._conn.execute(
+            text(
+                "SELECT c.id, c.batch_id, c.store_id, c.start_date, c.end_date, c.recorded_at"
+                " FROM ingestion.coverage_record c"
+                " WHERE c.tenant_id = :tenant AND c.store_id = :store"
+                " AND c.start_date <= :end AND c.end_date >= :start"
+                f" AND c.batch_id IN ({_ACTIVE_AS_OF}) ORDER BY c.start_date, c.recorded_at"
+            ),
+            self._params(store=store_id, start=start, end=end, as_of=as_of),
+        )
+        return [
+            CoverageRecord(r.id, r.batch_id, r.store_id, r.start_date, r.end_date, r.recorded_at)
+            for r in rows
+        ]
+
+    def batch_rollup_as_of(self, store_id: UUID, as_of: datetime) -> list[BatchRollupRow]:
+        rows = self._conn.execute(
+            text(
+                "SELECT b.id AS batch_id, b.dataset_kind, b.origin, b.committed_at,"
+                " v.rows_total, v.rows_accepted, v.rows_rejected, v.rows_with_warnings,"
+                " COALESCE((v.profile->>'duplicate_key_groups')::int, 0) AS duplicate_groups,"
+                " COALESCE(v.profile->'issues_by_code', '{}'::jsonb) AS issues_by_code"
+                " FROM ingestion.import_batch b JOIN ingestion.validation_run v"
+                "  ON v.tenant_id = b.tenant_id AND v.batch_id = b.id"
+                "  AND v.run_number = b.latest_run"
+                " WHERE b.tenant_id = :tenant AND b.store_id = :store"
+                f" AND b.id IN ({_ACTIVE_AS_OF}) ORDER BY b.committed_at, b.id"
+            ),
+            self._params(store=store_id, as_of=as_of),
+        )
+        return [
+            BatchRollupRow(
+                r.batch_id,
+                r.dataset_kind,
+                r.origin,
+                r.committed_at,
+                r.rows_total,
+                r.rows_accepted,
+                r.rows_rejected,
+                r.rows_with_warnings,
+                r.duplicate_groups,
+                {k: int(v) for k, v in dict(r.issues_by_code).items()},
+            )
+            for r in rows
+        ]
+
+    def count_pending_batches(self, store_id: UUID) -> int:
+        return int(
+            self._conn.execute(
+                text(
+                    "SELECT count(*) FROM ingestion.import_batch WHERE tenant_id = :tenant"
+                    " AND store_id = :store AND state IN ('uploaded', 'validated')"
+                ),
+                self._params(store=store_id),
+            ).scalar_one()
+        )
 
     # ---------------------------------------------------------------- commit writes
     def add_sales(self, batch: ImportBatch, rows: Sequence[SalesCandidate], at: datetime) -> None:

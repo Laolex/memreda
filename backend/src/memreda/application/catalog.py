@@ -6,11 +6,13 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date
 from uuid import UUID, uuid4
+from zoneinfo import ZoneInfo
 
 from memreda.application.common import (
     READ_ROLES,
     WRITE_ROLES,
     Conflict,
+    Invalid,
     NotFound,
     page_size,
     require_roles,
@@ -21,17 +23,22 @@ from memreda.catalog.api import (
     DEFAULT_TIMEZONE,
     AliasKind,
     BaseUnit,
+    CatalogFinding,
     CatalogRuleViolation,
+    CatalogSummary,
     Product,
     ProductAlias,
+    ProductTermsView,
     Store,
     Supplier,
     SupplierProductTerms,
+    TermsValidity,
     TermsWindow,
     UnitConversion,
     normalize_text,
     normalize_unit,
     parse_factor,
+    terms_validity,
     validate_code,
     validate_name,
     validate_supplier_terms,
@@ -139,10 +146,42 @@ class CatalogService:
             raise NotFound("product")
         return product
 
-    def list_products(self, actor: Actor, after: str | None, limit: int) -> list[Product]:
+    def list_products(
+        self, actor: Actor, after: str | None, limit: int, query: str | None = None
+    ) -> list[Product]:
+        require_roles(actor, READ_ROLES)
+        cleaned = " ".join(query.split()) if query else None
+        if cleaned is not None and len(cleaned) > 100:
+            raise Invalid("invalid_query", "Search text is limited to 100 characters")
+        with self._uow.transaction(actor.tenant_id) as tx:
+            return tx.catalog.list_products(after, page_size(limit), cleaned or None)
+
+    def summary(self, actor: Actor) -> CatalogSummary:
         require_roles(actor, READ_ROLES)
         with self._uow.transaction(actor.tenant_id) as tx:
-            return tx.catalog.list_products(after, page_size(limit))
+            return tx.catalog.summary()
+
+    def findings(self, actor: Actor) -> list[CatalogFinding]:
+        require_roles(actor, READ_ROLES)
+        # Terms validity is a business date; terms are not tied to a store, so the
+        # default store timezone decides what "today" means.
+        today = self._clock.now().astimezone(ZoneInfo(DEFAULT_TIMEZONE)).date()
+        with self._uow.transaction(actor.tenant_id) as tx:
+            return tx.catalog.findings(today, 500)
+
+    def product_terms(
+        self, actor: Actor, product_id: UUID
+    ) -> tuple[date, list[tuple[ProductTermsView, TermsValidity]]]:
+        require_roles(actor, READ_ROLES)
+        today = self._clock.now().astimezone(ZoneInfo(DEFAULT_TIMEZONE)).date()
+        with self._uow.transaction(actor.tenant_id) as tx:
+            if tx.catalog.get_product(product_id) is None:
+                raise NotFound("product")
+            views = tx.catalog.list_terms_for_product(product_id)
+        return today, [
+            (v, terms_validity(TermsWindow(v.terms.valid_from, v.terms.valid_to), today))
+            for v in views
+        ]
 
     def add_unit_conversion(
         self, actor: Actor, product_id: UUID, unit: str, factor: str

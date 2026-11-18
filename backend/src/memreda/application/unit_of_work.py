@@ -14,6 +14,7 @@ from typing import Protocol, TypeVar
 from uuid import UUID
 
 from memreda.catalog.api import CatalogRepository
+from memreda.core.tenancy import TenantRepository
 from memreda.ingestion.api import IngestionRepository, ObjectStore
 from memreda.ledger.api import LedgerRepository
 from memreda.recommendation.api import RecommendationRepository
@@ -43,6 +44,15 @@ class DecisionPorts:
 @dataclass(frozen=True, slots=True)
 class CatalogPorts:
     catalog: CatalogRepository
+
+
+@dataclass(frozen=True, slots=True)
+class WorkspacePorts:
+    """Read-only ports for the workspace screens (tenant context, quality summaries)."""
+
+    tenants: TenantRepository
+    catalog: CatalogRepository
+    ingestion: IngestionRepository
 
 
 @dataclass(frozen=True, slots=True)

@@ -173,3 +173,8 @@ memreda/
 - **Determinism:** quantitative code takes an explicit seed. OR-Tools solvers
   run with parameters that make them deterministic (for example a fixed seed
   and a single worker for CP-SAT) when a reproducible result is required.
+
+## Frontend (task 04)
+
+`frontend/` is a React/TypeScript static app that talks only to `/api/v1`.
+API types are generated from the backend OpenAPI document. See ADR 0005.

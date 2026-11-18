@@ -88,3 +88,9 @@
 - Do not add a dependency without stating why it is needed. Prefer
   well-maintained libraries.
 - Do not copy code from other repositories into this project.
+
+## Development sign-in (task 04)
+
+The web app signs in by pasting a development token, accepted only when
+`MEMREDA_ENV` is dev or test. The token is kept in `sessionStorage`. This is
+not a production mechanism; no identity provider is chosen.

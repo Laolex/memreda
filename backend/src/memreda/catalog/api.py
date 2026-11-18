@@ -11,6 +11,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
+from enum import StrEnum
 from typing import Protocol
 from uuid import UUID
 
@@ -39,17 +40,21 @@ __all__ = [
     "DEFAULT_TIMEZONE",
     "AliasKind",
     "BaseUnit",
+    "CatalogFinding",
     "CatalogRepository",
     "CatalogRuleViolation",
     "CatalogSnapshot",
+    "CatalogSummary",
     "ConversionError",
     "Product",
     "ProductAlias",
     "ProductResolution",
+    "ProductTermsView",
     "SnapshotProduct",
     "Store",
     "Supplier",
     "SupplierProductTerms",
+    "TermsValidity",
     "TermsWindow",
     "UnitConversion",
     "fits_quantity",
@@ -57,6 +62,7 @@ __all__ = [
     "normalize_text",
     "normalize_unit",
     "parse_factor",
+    "terms_validity",
     "to_base_qty",
     "validate_code",
     "validate_name",
@@ -130,6 +136,55 @@ class SupplierProductTerms:
     created_at: datetime
 
 
+class TermsValidity(StrEnum):
+    CURRENT = "current"
+    FUTURE = "future"
+    EXPIRED = "expired"
+
+
+def terms_validity(window: TermsWindow, today: date) -> TermsValidity:
+    """Whether supplier terms apply on ``today`` (a business date)."""
+    if today < window.valid_from:
+        return TermsValidity.FUTURE
+    if window.valid_to is not None and today > window.valid_to:
+        return TermsValidity.EXPIRED
+    return TermsValidity.CURRENT
+
+
+@dataclass(frozen=True, slots=True)
+class ProductTermsView:
+    """Supplier terms for one product, with the supplier's identity."""
+
+    terms: SupplierProductTerms
+    supplier_code: str
+    supplier_name: str
+
+
+@dataclass(frozen=True, slots=True)
+class CatalogSummary:
+    stores: int
+    products: int
+    suppliers: int
+    aliases: int
+    unit_conversions: int
+    supplier_terms: int
+    products_without_alias: int
+    products_without_supplier_terms: int
+
+
+@dataclass(frozen=True, slots=True)
+class CatalogFinding:
+    """A structural gap in the catalog (not an import error). Informational: nothing here
+    blocks an import."""
+
+    code: str
+    severity: str  # "info" | "warning"
+    entity_type: str  # "product" | "supplier"
+    entity_id: UUID
+    label: str  # SKU or supplier code
+    message: str
+
+
 @dataclass(frozen=True, slots=True)
 class ProductResolution:
     product_id: UUID | None
@@ -175,7 +230,9 @@ class CatalogRepository(Protocol):
     def add_product(self, product: Product) -> None: ...
     def get_product(self, product_id: UUID) -> Product | None: ...
     def find_product_by_sku(self, sku: str) -> Product | None: ...
-    def list_products(self, after: str | None, limit: int) -> list[Product]: ...
+    def list_products(
+        self, after: str | None, limit: int, query: str | None = None
+    ) -> list[Product]: ...
     def products_exist(self, product_ids: list[UUID]) -> set[UUID]: ...
 
     def add_conversion(self, conversion: UnitConversion) -> None: ...
@@ -198,5 +255,9 @@ class CatalogRepository(Protocol):
     def lock_supplier_product(self, supplier_id: UUID, product_id: UUID) -> None:
         """Serialize concurrent terms changes for one supplier-product pair."""
         ...
+
+    def list_terms_for_product(self, product_id: UUID) -> list[ProductTermsView]: ...
+    def summary(self) -> CatalogSummary: ...
+    def findings(self, today: date, limit: int) -> list[CatalogFinding]: ...
 
     def snapshot(self) -> CatalogSnapshot: ...

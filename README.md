@@ -19,8 +19,13 @@ Implemented and tested:
   validation codes, quality profiles, coverage claims, retraction, and
   as-of daily sales that separate observed, zero and missing (ADR 0004).
 
+- Data Workspace web app (ADR 0005): Command Center, Catalog, Data Import,
+  Data Quality and History pages over the catalog and ingestion APIs, with a
+  labelled demonstration tenant. Development-token sign-in only.
+
 Not implemented: forecasting, evaluation, simulation, optimization,
-recommendation generation, and the frontend. Contracts:
+recommendation generation, and catalog editing in the UI beyond stores,
+aliases and mapping profiles. Contracts:
 `docs/api-v1.md`, `docs/data-contracts.md`.
 
 Create a tenant before using the API:
@@ -45,6 +50,19 @@ Development authentication (dev/test only): set `MEMREDA_DEV_AUTH_ENABLED=true`
 in `.env`, then mint a token with
 `cd backend && uv run --env-file ../.env python -m memreda.devtoken --sub you@example.test --tenant <uuid> --role approver`.
 Production refuses to start with development authentication enabled.
+
+### Running the web app
+```bash
+make db-up && make db-migrate
+make frontend-install                    # pnpm install --frozen-lockfile
+make seed-demo                           # labelled demonstration tenant (idempotent)
+make dev-api                             # API with development auth enabled
+make dev-ui                              # http://127.0.0.1:5173, proxies /api
+```
+Sign in by pasting a development token (see above). Frontend checks run in
+`make verify`. Browser tests: `make frontend-e2e` (needs `make db-up`, uses
+the `memreda_test` database, so do not run it while pytest is running; first
+use needs `cd frontend && pnpm exec playwright install chromium`).
 
 `make help` lists all targets. Pass pytest arguments with `K` (for `-k`) and
 `ARGS`, for example `make test-unit K="config"` or `make test ARGS="-x -vv"`.

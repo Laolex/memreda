@@ -10,7 +10,7 @@ from __future__ import annotations
 import codecs
 import csv
 import io
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator, Iterator
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from typing import BinaryIO
@@ -86,7 +86,7 @@ def _text(open_stream: OpenStream, fmt: FileFormat) -> Iterator[io.TextIOWrapper
 
 def read_csv(
     open_stream: OpenStream, fmt: FileFormat, limits: Limits
-) -> Iterator[CsvHeader | RawRecord | BlankLine]:
+) -> Generator[CsvHeader | RawRecord | BlankLine, None, None]:
     """Yield the header first, then data records and blank lines in file order.
 
     Raises ``FileLevelError`` for anything that makes the file unusable.
@@ -173,3 +173,17 @@ def _read(
             raise FileLevelError(IssueCode.HEADER_MISSING, "File has no header row")
         if data_rows == 0:
             raise FileLevelError(IssueCode.NO_DATA_ROWS, "File has no data rows after the header")
+
+
+def read_header(open_stream: OpenStream, fmt: FileFormat, limits: Limits) -> CsvHeader | None:
+    """The header row, reading only as far as it. ``None`` if the file has no usable header."""
+    records = read_csv(open_stream, fmt, limits)
+    try:
+        for item in records:
+            if isinstance(item, CsvHeader):
+                return item
+    except FileLevelError:
+        return None
+    finally:
+        records.close()
+    return None

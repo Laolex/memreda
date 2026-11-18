@@ -13,8 +13,10 @@ type = layers
 # Higher layers may import lower layers, never the reverse.
 # "|" marks independent siblings that must not import each other.
 layers =
+    memreda.admin
+    memreda.seed
     memreda.app
-    memreda.web | memreda.health | memreda.devtoken | memreda.admin
+    memreda.web | memreda.health | memreda.devtoken
     memreda.application
     memreda.recommendation | memreda.ledger
     memreda.optimization
@@ -57,6 +59,7 @@ forbidden_modules =
     memreda.core.auth
     memreda.core.unit_of_work
     memreda.core.tenants
+    memreda.seed
     memreda.*.persistence
     memreda.*.http
     memreda.application
@@ -88,6 +91,7 @@ forbidden_modules =
     memreda.core.auth
     memreda.core.unit_of_work
     memreda.core.tenants
+    memreda.seed
     memreda.*.persistence
     memreda.*.http
 

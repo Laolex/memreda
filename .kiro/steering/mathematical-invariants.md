@@ -78,6 +78,19 @@ stable; do not renumber them.
   issue volume do not grow with the number of blank lines: runs are
   aggregated, at most 100 are itemized, and more than `ingest_max_blank_lines`
   fails the file. *Added 2026-11-18 (task 03A).*
+- **I-D18 Quality accounting never turns unknown into zero.** In any data-quality
+  summary, for every product and in total,
+  `observed_days + observed_zero_days + missing_days = product_days`, and a
+  `missing` day contributes no quantity (not even 0) to any total. A day is
+  `observed_zero` only inside an active coverage claim (I-D5, I-D13). Summaries
+  are computed with the same fold as the daily-sales read, as of a knowledge
+  time. *Added 2026-11-18 (task 04).*
+- **I-D19 Demonstration data is labelled and isolated.** A tenant is `live` or
+  `demonstration` (`core.tenant.data_origin`); the application role cannot change it.
+  A batch with `origin = 'seed'` can exist only in a demonstration tenant (database
+  trigger), so seeded data can never be mixed into a live tenant. Every API
+  response and screen that shows tenant data carries that label. *Added
+  2026-11-18 (task 04).*
 
 ## Forecasting (I-F)
 

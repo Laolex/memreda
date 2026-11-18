@@ -17,7 +17,7 @@ PYTEST   := $(UV_RUN) pytest $(if $(K),-k "$(K)",) $(ARGS)
 COMPOSE  := docker compose
 
 .PHONY: help install env db-up db-down db-migrate test test-unit test-property \
-        test-integration measure-ingestion lint format typecheck verify run
+        test-integration measure-ingestion frontend-install frontend-check frontend-test frontend-e2e frontend-build seed-demo dev-api dev-ui lint format typecheck verify run
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-17s %s\n", $$1, $$2}'
@@ -64,7 +64,23 @@ format: ## Apply ruff formatting and safe fixes
 typecheck: ## mypy --strict on src and tests
 	$(UV_RUN) mypy
 
-verify: lint typecheck test ## Everything CI runs
+verify: lint typecheck test frontend-check frontend-test ## Everything CI runs (e2e is separate: make frontend-e2e)
+frontend-install: ## Install frontend dependencies from pnpm-lock.yaml
+	cd frontend && pnpm install --frozen-lockfile
+frontend-check: ## tsc --noEmit (strict) and ESLint
+	cd frontend && pnpm exec tsc --noEmit && pnpm exec eslint .
+frontend-test: ## Vitest (stubbed fetch, no backend needed)
+	cd frontend && pnpm exec vitest run
+frontend-build: ## Production build of the static frontend
+	cd frontend && pnpm exec vite build
+frontend-e2e: _require-env ## Playwright against the real backend and memreda_test (needs db-up; do not run with pytest)
+	cd frontend && pnpm exec playwright test
+seed-demo: _require-env ## Create the labelled demonstration tenant (idempotent)
+	$(UV_RUN) python -m memreda.admin seed-demo
+dev-api: _require-env ## Run the API with development authentication enabled
+	MEMREDA_DEV_AUTH_ENABLED=true $(UV_RUN) uvicorn memreda.app:create_app --factory --host 127.0.0.1 --port 8000
+dev-ui: ## Run the Vite dev server (proxies /api to the backend)
+	cd frontend && pnpm exec vite
 
 run: _require-env ## Run the API locally with reload
 	$(UV_RUN) uvicorn memreda.app:create_app --factory --reload --host 127.0.0.1 --port 8000

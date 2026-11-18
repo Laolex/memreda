@@ -12,15 +12,18 @@ import tempfile
 from datetime import date, datetime
 from pathlib import Path
 from typing import Annotated, Any
+from urllib.parse import unquote
 from uuid import UUID
 
 from fastapi import APIRouter, Header, Query, Request
+from fastapi import Path as PathParam
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
-from memreda.application.common import WRITE_ROLES, require_roles
+from memreda.application.common import READ_ROLES, WRITE_ROLES, require_roles
 from memreda.application.ingestion import (
     ALLOWED_MEDIA_TYPES,
+    BatchHistory,
     BatchView,
     IngestionService,
     StagedUpload,
@@ -28,7 +31,19 @@ from memreda.application.ingestion import (
 from memreda.core.auth import CurrentActor
 from memreda.core.decimal import decimal_str
 from memreda.core.errors import DomainError
-from memreda.ingestion.api import CoverageClaim, ImportBatch, MappingProfile, Severity
+from memreda.ingestion.api import (
+    ISSUE_INFO,
+    BatchSummary,
+    CoverageClaim,
+    DatasetKind,
+    ImportBatch,
+    MappingProfile,
+    RunSummary,
+    Severity,
+    ValidationRun,
+    issue_level,
+    severity_of,
+)
 
 router = APIRouter(prefix="/api/v1", tags=["ingestion"])
 
@@ -72,8 +87,24 @@ class RunOut(BaseModel):
     rows_rejected: int
     rows_with_warnings: int
     result_sha256: str | None
-    quality_profile: dict[str, Any]
+    quality_profile: dict[str, Any] | None
+    created_by: str | None = None
     created_at: datetime
+
+    @classmethod
+    def of(cls, run: ValidationRun | RunSummary) -> RunOut:
+        return cls(
+            run_number=run.run_number,
+            outcome=run.outcome,
+            rows_total=run.rows_total,
+            rows_accepted=run.rows_accepted,
+            rows_rejected=run.rows_rejected,
+            rows_with_warnings=run.rows_with_warnings,
+            result_sha256=run.result_sha256,
+            quality_profile=run.profile if isinstance(run, ValidationRun) else None,
+            created_by=run.created_by,
+            created_at=run.created_at,
+        )
 
 
 class BatchOut(BaseModel):
@@ -83,42 +114,153 @@ class BatchOut(BaseModel):
     source_file_id: UUID
     dataset_kind: str
     original_filename: str | None
+    origin: str
     state: str
     latest_run: int
     failure_code: str | None
+    created_by: str
     created_at: datetime
     committed_at: datetime | None
+    committed_by: str | None
     latest_validation: RunOut | None = None
 
     @classmethod
     def of(cls, b: ImportBatch, view: BatchView | None = None) -> BatchOut:
-        run = view.run if view else None
+        return cls(**cls._fields(b), latest_validation=_run_of(view.run) if view else None)
+
+    @staticmethod
+    def _fields(b: ImportBatch) -> dict[str, Any]:
+        return {
+            "id": b.id,
+            "store_id": b.store_id,
+            "profile_id": b.profile_id,
+            "source_file_id": b.source_file_id,
+            "dataset_kind": b.dataset_kind.value,
+            "original_filename": b.original_filename,
+            "origin": b.origin,
+            "state": b.state.value,
+            "latest_run": b.latest_run,
+            "failure_code": b.failure_code,
+            "created_by": b.created_by,
+            "created_at": b.created_at,
+            "committed_at": b.committed_at,
+            "committed_by": b.committed_by,
+        }
+
+
+def _run_of(run: ValidationRun | RunSummary | None) -> RunOut | None:
+    return RunOut.of(run) if run is not None else None
+
+
+class SourceFileOut(BaseModel):
+    content_sha256: str
+    byte_size: int
+
+
+class ProfileRefOut(BaseModel):
+    id: UUID
+    name: str
+    version: int
+    spec_sha256: str
+
+
+class RetractionOut(BaseModel):
+    reason: str
+    retracted_by: str
+    recorded_at: datetime
+
+
+class BatchSummaryOut(BatchOut):
+    source_file: SourceFileOut
+    profile: ProfileRefOut
+    retraction: RetractionOut | None = None
+
+    @classmethod
+    def of_summary(cls, x: BatchSummary) -> BatchSummaryOut:
         return cls(
-            id=b.id,
-            store_id=b.store_id,
-            profile_id=b.profile_id,
-            source_file_id=b.source_file_id,
-            dataset_kind=b.dataset_kind.value,
-            original_filename=b.original_filename,
-            state=b.state.value,
-            latest_run=b.latest_run,
-            failure_code=b.failure_code,
-            created_at=b.created_at,
-            committed_at=b.committed_at,
-            latest_validation=RunOut(
-                run_number=run.run_number,
-                outcome=run.outcome,
-                rows_total=run.rows_total,
-                rows_accepted=run.rows_accepted,
-                rows_rejected=run.rows_rejected,
-                rows_with_warnings=run.rows_with_warnings,
-                result_sha256=run.result_sha256,
-                quality_profile=run.profile,
-                created_at=run.created_at,
+            **BatchOut._fields(x.batch),
+            latest_validation=_run_of(x.latest_run),
+            source_file=SourceFileOut(content_sha256=x.source_sha256, byte_size=x.source_byte_size),
+            profile=ProfileRefOut(
+                id=x.batch.profile_id,
+                name=x.profile_name,
+                version=x.profile_version,
+                spec_sha256=x.profile_spec_sha256,
+            ),
+            retraction=RetractionOut(
+                reason=x.retraction.reason,
+                retracted_by=x.retraction.retracted_by,
+                recorded_at=x.retraction.recorded_at,
             )
-            if run
+            if x.retraction
             else None,
         )
+
+
+class EventOut(BaseModel):
+    type: str
+    at: datetime
+    by: str | None
+    detail: dict[str, Any]
+
+
+class BatchDetailOut(BatchSummaryOut):
+    runs: list[RunOut]
+    events: list[EventOut]
+
+    @classmethod
+    def of_history(cls, h: BatchHistory) -> BatchDetailOut:
+        base = BatchSummaryOut.of_summary(h.detail.summary)
+        data = base.model_dump()
+        latest = next(
+            (r for r in h.detail.runs if r.run_number == h.detail.summary.batch.latest_run), None
+        )
+        # The detail carries the latest run WITH its quality profile (the list view does not).
+        data["latest_validation"] = RunOut.of(latest).model_dump() if latest else None
+        return cls(
+            **data,
+            runs=[RunOut.of(r) for r in h.detail.runs],
+            events=[EventOut(type=e.type, at=e.at, by=e.by, detail=e.detail) for e in h.events],
+        )
+
+
+class BatchListPage(BaseModel):
+    items: list[BatchSummaryOut]
+    next_cursor: str | None
+
+
+class RawRowOut(BaseModel):
+    line_number: int
+    header: list[str] | None
+    cells: list[str]
+
+
+class ProfileListItem(BaseModel):
+    id: UUID
+    name: str
+    version: int
+    dataset_kind: str
+    spec_sha256: str
+    created_by: str
+    created_at: datetime
+
+
+class IssueCodeOut(BaseModel):
+    code: str
+    severity: str
+    level: str  # "file" (the batch fails) or "row"
+    title: str
+    meaning: str
+    remedy: str
+
+
+class UnresolvedReferenceOut(BaseModel):
+    code: str
+    column: str | None
+    raw_value: str | None
+    occurrences: int
+    first_line: int | None
+    batch_ids: list[UUID]
 
 
 class IssueOut(BaseModel):
@@ -189,6 +331,28 @@ def create_profile(body: ProfileIn, actor: CurrentActor, request: Request) -> Pr
     return ProfileOut.of(_svc(request).create_profile(actor, body.name, body.spec))
 
 
+@router.get("/mapping-profiles", response_model=list[ProfileListItem])
+def list_profiles(
+    actor: CurrentActor,
+    request: Request,
+    kind: DatasetKind | None = None,
+    latest_only: bool = True,
+) -> list[ProfileListItem]:
+    profiles = _svc(request).list_profiles(actor, kind=kind, latest_only=latest_only)
+    return [
+        ProfileListItem(
+            id=p.id,
+            name=p.name,
+            version=p.version,
+            dataset_kind=p.spec.dataset_kind,
+            spec_sha256=p.spec_sha256,
+            created_by=p.created_by,
+            created_at=p.created_at,
+        )
+        for p in profiles
+    ]
+
+
 @router.get("/mapping-profiles/{profile_id}", response_model=ProfileOut)
 def get_profile(profile_id: UUID, actor: CurrentActor, request: Request) -> ProfileOut:
     return ProfileOut.of(_svc(request).get_profile(actor, profile_id))
@@ -227,16 +391,51 @@ async def upload(
             staging.write(chunk)
         staging.flush()
         staged = StagedUpload(
-            Path(staging.name), digest.hexdigest(), size, media_type, original_filename
+            Path(staging.name),
+            digest.hexdigest(),
+            size,
+            media_type,
+            unquote(original_filename) if original_filename else None,
         )
         batch = await run_in_threadpool(service.upload, actor, store_id, profile_id, staged)
     return BatchOut.of(batch)
 
 
-@router.get("/import-batches/{batch_id}", response_model=BatchOut)
-def get_batch(batch_id: UUID, actor: CurrentActor, request: Request) -> BatchOut:
-    view = _svc(request).get_batch(actor, batch_id)
-    return BatchOut.of(view.batch, view)
+@router.get("/import-batches", response_model=BatchListPage)
+def list_batches(
+    actor: CurrentActor,
+    request: Request,
+    store_id: UUID | None = None,
+    state: Annotated[list[str] | None, Query()] = None,
+    cursor: Annotated[str | None, Query(max_length=100)] = None,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+) -> BatchListPage:
+    page = _svc(request).list_batches(
+        actor, store_id=store_id, states=state, cursor=cursor, limit=limit
+    )
+    return BatchListPage(
+        items=[BatchSummaryOut.of_summary(x) for x in page.items], next_cursor=page.next_cursor
+    )
+
+
+@router.get("/import-batches/{batch_id}", response_model=BatchDetailOut)
+def get_batch(batch_id: UUID, actor: CurrentActor, request: Request) -> BatchDetailOut:
+    return BatchDetailOut.of_history(_svc(request).get_batch_history(actor, batch_id))
+
+
+@router.get("/import-batches/{batch_id}/raw-rows/{line_number}", response_model=RawRowOut)
+def get_raw_row(
+    batch_id: UUID,
+    line_number: Annotated[int, PathParam(ge=1)],
+    actor: CurrentActor,
+    request: Request,
+) -> RawRowOut:
+    row = _svc(request).raw_row(actor, batch_id, line_number)
+    return RawRowOut(
+        line_number=row.line_number,
+        header=list(row.header) if row.header is not None else None,
+        cells=list(row.cells),
+    )
 
 
 @router.post("/import-batches/{batch_id}/validate", response_model=BatchOut)
@@ -334,6 +533,41 @@ def daily_sales(
             for e in result.entries
         ],
     )
+
+
+@router.get("/issue-codes", response_model=list[IssueCodeOut])
+def issue_codes(actor: CurrentActor) -> list[IssueCodeOut]:
+    """What every validation code means. The single source of truth for the UI."""
+    require_roles(actor, READ_ROLES)
+    return [
+        IssueCodeOut(
+            code=code.value,
+            severity=severity_of(code).value,
+            level=issue_level(code),
+            title=info.title,
+            meaning=info.meaning,
+            remedy=info.remedy,
+        )
+        for code, info in ISSUE_INFO.items()
+    ]
+
+
+@router.get("/ingestion/unresolved-references", response_model=list[UnresolvedReferenceOut])
+def unresolved_references(
+    actor: CurrentActor, request: Request, store_id: UUID | None = None
+) -> list[UnresolvedReferenceOut]:
+    """Values in uncommitted batches that the catalog could not resolve."""
+    return [
+        UnresolvedReferenceOut(
+            code=r.code,
+            column=r.column,
+            raw_value=r.raw_value,
+            occurrences=r.occurrences,
+            first_line=r.first_line,
+            batch_ids=list(r.batch_ids),
+        )
+        for r in _svc(request).unresolved_references(actor, store_id)
+    ]
 
 
 @router.get("/observations/{observation_id}/trace")

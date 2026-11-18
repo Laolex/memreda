@@ -19,20 +19,27 @@ from memreda import health
 from memreda.application.catalog import CatalogService
 from memreda.application.decisions import DecideOnRecommendationHandler
 from memreda.application.ingestion import IngestionService
-from memreda.application.unit_of_work import CatalogPorts, DecisionPorts, IngestionPorts
+from memreda.application.unit_of_work import (
+    CatalogPorts,
+    DecisionPorts,
+    IngestionPorts,
+    WorkspacePorts,
+)
+from memreda.application.workspace import WorkspaceService
 from memreda.catalog.persistence.repository import SqlCatalogRepository
 from memreda.core.auth import Authenticator, DevTokenAuthenticator, RejectAllAuthenticator
 from memreda.core.clock import Clock, SystemClock
 from memreda.core.config import Settings
 from memreda.core.db import create_db_engine
 from memreda.core.problems import install_problem_handlers
+from memreda.core.tenants import SqlTenantRepository
 from memreda.core.unit_of_work import SqlUnitOfWork
 from memreda.ingestion.api import Limits, ObjectStore
 from memreda.ingestion.persistence.object_store import FilesystemObjectStore
 from memreda.ingestion.persistence.repository import SqlIngestionRepository
 from memreda.ledger.persistence.repository import SqlLedgerRepository
 from memreda.recommendation.persistence.repository import SqlRecommendationRepository
-from memreda.web import catalog, decisions, ingestion
+from memreda.web import catalog, decisions, ingestion, workspace
 
 
 def bind_decision_ports(conn: Connection, tenant_id: UUID) -> DecisionPorts:
@@ -74,6 +81,19 @@ def ingestion_unit_of_work(
     return SqlUnitOfWork(
         engine,
         bind,
+        lock_timeout_ms=settings.db_lock_timeout_ms,
+        statement_timeout_ms=settings.db_statement_timeout_ms,
+    )
+
+
+def workspace_unit_of_work(settings: Settings, engine: Engine) -> SqlUnitOfWork[WorkspacePorts]:
+    return SqlUnitOfWork(
+        engine,
+        lambda conn, tenant: WorkspacePorts(
+            tenants=SqlTenantRepository(conn, tenant),
+            catalog=SqlCatalogRepository(conn, tenant),
+            ingestion=SqlIngestionRepository(conn, tenant),
+        ),
         lock_timeout_ms=settings.db_lock_timeout_ms,
         statement_timeout_ms=settings.db_statement_timeout_ms,
     )
@@ -137,6 +157,9 @@ def create_app(
     objects = FilesystemObjectStore(settings.object_store_path)
     app.state.prepare_upload_staging = objects.ensure_staging_dir
     app.state.catalog = CatalogService(catalog_unit_of_work(settings, db_engine), clock)
+    app.state.workspace = WorkspaceService(
+        workspace_unit_of_work(settings, db_engine), clock, ingestion_limits(settings)
+    )
     app.state.ingestion = IngestionService(
         ingestion_unit_of_work(settings, db_engine, objects), clock, ingestion_limits(settings)
     )
@@ -145,4 +168,5 @@ def create_app(
     app.include_router(decisions.router)
     app.include_router(catalog.router)
     app.include_router(ingestion.router)
+    app.include_router(workspace.router)
     return app

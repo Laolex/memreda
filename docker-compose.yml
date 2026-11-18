@@ -4,6 +4,8 @@ name: memreda
 services:
   postgres:
     image: postgres:16.15-bookworm
+    # The dev database comes back after a Docker or host restart (it stopped mid-run before).
+    restart: unless-stopped
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env (run make env)}

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import zlib
 from collections.abc import Callable
+from datetime import date
 from typing import Any, TypeVar
 from uuid import UUID
 
@@ -23,23 +24,31 @@ from sqlalchemy import (
     Table,
     Text,
     Uuid,
+    and_,
+    exists,
     func,
     insert,
+    or_,
     select,
+    text,
 )
 
 from memreda.catalog.api import (
     AliasKind,
     BaseUnit,
+    CatalogFinding,
     CatalogSnapshot,
+    CatalogSummary,
     Product,
     ProductAlias,
+    ProductTermsView,
     SnapshotProduct,
     Store,
     Supplier,
     SupplierProductTerms,
     UnitConversion,
 )
+from memreda.catalog.domain.rules import normalize_text
 from memreda.core.db import module_metadata
 
 metadata = module_metadata("catalog")
@@ -114,6 +123,25 @@ supplier_product_terms = Table(
 )
 
 _CATALOG_LOCK_CLASS = 0x43415441  # "CATA"
+_LIKE_ESCAPE = "\\"
+_FINDING_MESSAGES = {
+    "product_without_alias": "No POS alias: imports can only match this product by its exact SKU.",
+    "product_without_supplier_terms": "No supplier terms: this product cannot be ordered from "
+    "any supplier in later planning.",
+    "no_current_supplier_terms": "Supplier terms exist but none applies today (expired or "
+    "not started).",
+    "supplier_without_terms": "This supplier has no product terms.",
+}
+
+
+def _escape_like(value: str) -> str:
+    return (
+        value.replace(_LIKE_ESCAPE, _LIKE_ESCAPE * 2)
+        .replace("%", _LIKE_ESCAPE + "%")
+        .replace("_", _LIKE_ESCAPE + "_")
+    )
+
+
 T = TypeVar("T")
 
 
@@ -227,11 +255,32 @@ class SqlCatalogRepository:
             select(product).where(t.tenant_id == self._tenant_id, t.sku == sku), _product
         )
 
-    def list_products(self, after: str | None, limit: int) -> list[Product]:
+    def list_products(
+        self, after: str | None, limit: int, query: str | None = None
+    ) -> list[Product]:
         t = product.c
         stmt = select(product).where(t.tenant_id == self._tenant_id)
         if after is not None:
             stmt = stmt.where(t.sku > after)
+        if query:
+            # Case-insensitive "contains" on SKU, name and normalized aliases. LIKE
+            # wildcards in the user's text are escaped; the value is a bound parameter.
+            contains = f"%{_escape_like(query)}%"
+            alias_contains = f"%{_escape_like(normalize_text(query))}%"
+            a = product_alias.c
+            stmt = stmt.where(
+                or_(
+                    t.sku.ilike(contains, escape=_LIKE_ESCAPE),
+                    t.name.ilike(contains, escape=_LIKE_ESCAPE),
+                    exists().where(
+                        and_(
+                            a.tenant_id == t.tenant_id,
+                            a.product_id == t.id,
+                            a.value_normalized.like(alias_contains, escape=_LIKE_ESCAPE),
+                        )
+                    ),
+                )
+            )
         return self._many(stmt.order_by(t.sku).limit(limit), _product)
 
     def products_exist(self, product_ids: list[UUID]) -> set[UUID]:
@@ -357,6 +406,90 @@ class SqlCatalogRepository:
     def lock_supplier_product(self, supplier_id: UUID, product_id: UUID) -> None:
         key = zlib.crc32(self._tenant_id.bytes + supplier_id.bytes + product_id.bytes) - 2**31
         self._conn.execute(select(func.pg_advisory_xact_lock(_CATALOG_LOCK_CLASS, key)))
+
+    # ---------------------------------------------------------------- read models
+    def list_terms_for_product(self, product_id: UUID) -> list[ProductTermsView]:
+        x, s = supplier_product_terms.c, supplier.c
+        rows = self._conn.execute(
+            select(
+                supplier_product_terms, s.code.label("supplier_code"), s.name.label("supplier_name")
+            )
+            .join(supplier, and_(s.tenant_id == x.tenant_id, s.id == x.supplier_id))
+            .where(x.tenant_id == self._tenant_id, x.product_id == product_id)
+            .order_by(s.code, x.valid_from)
+        )
+        return [
+            ProductTermsView(_terms(r._mapping), r.supplier_code, r.supplier_name) for r in rows
+        ]
+
+    def summary(self) -> CatalogSummary:
+        row = self._conn.execute(
+            text(
+                "SELECT"
+                " (SELECT count(*) FROM catalog.store WHERE tenant_id = :t) AS stores,"
+                " (SELECT count(*) FROM catalog.product WHERE tenant_id = :t) AS products,"
+                " (SELECT count(*) FROM catalog.supplier WHERE tenant_id = :t) AS suppliers,"
+                " (SELECT count(*) FROM catalog.product_alias WHERE tenant_id = :t) AS aliases,"
+                " (SELECT count(*) FROM catalog.unit_conversion WHERE tenant_id = :t) AS convs,"
+                " (SELECT count(*) FROM catalog.supplier_product_terms WHERE tenant_id = :t)"
+                "   AS terms,"
+                " (SELECT count(*) FROM catalog.product p WHERE p.tenant_id = :t AND NOT EXISTS"
+                "   (SELECT 1 FROM catalog.product_alias a WHERE a.tenant_id = p.tenant_id"
+                "    AND a.product_id = p.id)) AS no_alias,"
+                " (SELECT count(*) FROM catalog.product p WHERE p.tenant_id = :t AND NOT EXISTS"
+                "   (SELECT 1 FROM catalog.supplier_product_terms x WHERE x.tenant_id ="
+                "    p.tenant_id AND x.product_id = p.id)) AS no_terms"
+            ),
+            {"t": self._tenant_id},
+        ).one()
+        return CatalogSummary(
+            stores=row.stores,
+            products=row.products,
+            suppliers=row.suppliers,
+            aliases=row.aliases,
+            unit_conversions=row.convs,
+            supplier_terms=row.terms,
+            products_without_alias=row.no_alias,
+            products_without_supplier_terms=row.no_terms,
+        )
+
+    def findings(self, today: date, limit: int) -> list[CatalogFinding]:
+        rows = self._conn.execute(
+            text(
+                "SELECT code, severity, entity_type, entity_id, label FROM ("
+                " SELECT 'product_without_alias' AS code, 'info' AS severity,"
+                "  'product' AS entity_type, p.id AS entity_id, p.sku AS label"
+                "  FROM catalog.product p WHERE p.tenant_id = :t AND NOT EXISTS"
+                "   (SELECT 1 FROM catalog.product_alias a WHERE a.tenant_id = p.tenant_id"
+                "    AND a.product_id = p.id)"
+                " UNION ALL"
+                " SELECT 'product_without_supplier_terms', 'info', 'product', p.id, p.sku"
+                "  FROM catalog.product p WHERE p.tenant_id = :t AND NOT EXISTS"
+                "   (SELECT 1 FROM catalog.supplier_product_terms x WHERE"
+                "    x.tenant_id = p.tenant_id AND x.product_id = p.id)"
+                " UNION ALL"
+                " SELECT 'no_current_supplier_terms', 'warning', 'product', p.id, p.sku"
+                "  FROM catalog.product p WHERE p.tenant_id = :t"
+                "   AND EXISTS (SELECT 1 FROM catalog.supplier_product_terms x WHERE"
+                "    x.tenant_id = p.tenant_id AND x.product_id = p.id)"
+                "   AND NOT EXISTS (SELECT 1 FROM catalog.supplier_product_terms x WHERE"
+                "    x.tenant_id = p.tenant_id AND x.product_id = p.id"
+                "    AND x.valid_from <= :today AND (x.valid_to IS NULL OR x.valid_to >= :today))"
+                " UNION ALL"
+                " SELECT 'supplier_without_terms', 'info', 'supplier', s.id, s.code"
+                "  FROM catalog.supplier s WHERE s.tenant_id = :t AND NOT EXISTS"
+                "   (SELECT 1 FROM catalog.supplier_product_terms x WHERE"
+                "    x.tenant_id = s.tenant_id AND x.supplier_id = s.id)"
+                ") f ORDER BY (severity = 'warning') DESC, code, label LIMIT :n"
+            ),
+            {"t": self._tenant_id, "today": today, "n": limit},
+        )
+        return [
+            CatalogFinding(
+                r.code, r.severity, r.entity_type, r.entity_id, r.label, _FINDING_MESSAGES[r.code]
+            )
+            for r in rows
+        ]
 
     # ---------------------------------------------------------------- snapshot
     def snapshot(self) -> CatalogSnapshot:

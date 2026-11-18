@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta
 from typing import Any
 
 from memreda.core.errors import DomainError, PermissionDenied
@@ -33,6 +34,24 @@ class Invalid(DomainError):
 def require_roles(actor: Actor, roles: tuple[Role, ...]) -> None:
     if not actor.has_any_role(*roles):
         raise PermissionDenied("insufficient_role", "Your role does not permit this action.")
+
+
+KNOWLEDGE_TICK = timedelta(microseconds=1)
+
+
+def resolve_knowledge_time(now: datetime, as_of: datetime | None) -> datetime:
+    """The knowledge time K a read uses (ADR 0004, I-D11).
+
+    ``as_of`` is a logical ingestion time. It must be strictly earlier than the reader's
+    clock reading: a commit that starts after this read is stamped at or after ``now``,
+    so it can never be selected by K. Omitted means the latest instant before now.
+    """
+    knowledge = as_of if as_of is not None else now - KNOWLEDGE_TICK
+    if knowledge.utcoffset() is None:
+        raise Invalid("invalid_as_of", "as_of must include a UTC offset")
+    if knowledge >= now:
+        raise Invalid("as_of_in_future", "as_of must be earlier than the current time")
+    return knowledge
 
 
 def page_size(limit: int) -> int:

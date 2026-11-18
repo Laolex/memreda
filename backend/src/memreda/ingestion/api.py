@@ -16,7 +16,7 @@ from typing import Any, BinaryIO, Protocol
 from uuid import UUID, uuid5
 
 from memreda.ingestion.domain.coverage import CoverageClaim, CoverageRejected, check_coverage_claim
-from memreda.ingestion.domain.csv_reader import Limits
+from memreda.ingestion.domain.csv_reader import Limits, read_header
 from memreda.ingestion.domain.daily_sales import (
     CensoringFlag,
     DailySalesEntry,
@@ -25,14 +25,27 @@ from memreda.ingestion.domain.daily_sales import (
     SalesAggregate,
     fold_daily_sales,
 )
+from memreda.ingestion.domain.history import HistoryEvent, RunFacts, build_events
 from memreda.ingestion.domain.issues import (
     CONFLICT_CODES,
+    ISSUE_INFO,
     FileLevelError,
     Issue,
     IssueCode,
+    IssueInfo,
     Severity,
+    issue_level,
+    severity_of,
 )
 from memreda.ingestion.domain.profile import DatasetKind, MappingProfileSpec, parse_profile
+from memreda.ingestion.domain.quality import (
+    CensoredDay,
+    Limitation,
+    ProductQuality,
+    QualityAccumulator,
+    QualityTotals,
+    limitations,
+)
 from memreda.ingestion.domain.validation import (
     ActiveIndex,
     EvaluationResult,
@@ -44,8 +57,14 @@ from memreda.ingestion.domain.validation import (
 
 __all__ = [
     "CONFLICT_CODES",
+    "ISSUE_INFO",
     "ActiveIndex",
+    "BatchDetail",
+    "BatchOrigin",
+    "BatchRollupRow",
     "BatchState",
+    "BatchSummary",
+    "CensoredDay",
     "CensoringFlag",
     "CoverageClaim",
     "CoverageRecord",
@@ -55,29 +74,44 @@ __all__ = [
     "DatasetKind",
     "EvaluationResult",
     "FileLevelError",
+    "HistoryEvent",
     "ImportBatch",
     "IngestionRepository",
     "InventoryCandidate",
     "InventoryEvidence",
     "Issue",
     "IssueCode",
+    "IssueInfo",
+    "Limitation",
     "Limits",
     "MappingProfile",
     "MappingProfileSpec",
     "ObjectStore",
+    "ProductQuality",
+    "QualityAccumulator",
+    "QualityTotals",
+    "RetractionRecord",
     "RowIssueRecord",
     "RowOutcome",
+    "RunFacts",
+    "RunSummary",
     "SalesAggregate",
     "SalesCandidate",
     "Severity",
     "SourceFile",
     "TraceRecord",
+    "UnresolvedReference",
     "ValidationRun",
+    "build_events",
     "check_coverage_claim",
     "evaluate",
     "fold_daily_sales",
+    "issue_level",
+    "limitations",
     "parse_profile",
     "raw_row_id",
+    "read_header",
+    "severity_of",
 ]
 
 _RAW_ROW_NAMESPACE = UUID("6f0c0a52-6a8e-4c43-9b8f-6b5f3e2c1d00")
@@ -96,6 +130,10 @@ class BatchState(StrEnum):
     RETRACTED = "retracted"
     FAILED = "failed"
 
+
+BatchOrigin = str  # "upload" (a person uploaded it) or "seed" (the demo seeder)
+ORIGIN_UPLOAD = "upload"
+ORIGIN_SEED = "seed"
 
 LIVE_STATES = frozenset({BatchState.UPLOADED, BatchState.VALIDATED, BatchState.COMMITTED})
 
@@ -141,6 +179,75 @@ class ImportBatch:
     committed_at: datetime | None = None
     committed_by: str | None = None
     failure_code: str | None = None
+    origin: str = ORIGIN_UPLOAD
+
+
+@dataclass(frozen=True, slots=True)
+class RunSummary:
+    run_number: int
+    outcome: str
+    rows_total: int
+    rows_accepted: int
+    rows_rejected: int
+    rows_with_warnings: int
+    result_sha256: str | None
+    created_by: str
+    created_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class RetractionRecord:
+    reason: str
+    retracted_by: str
+    recorded_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class BatchSummary:
+    """A batch with the facts a list or history screen needs, in one query."""
+
+    batch: ImportBatch
+    source_sha256: str
+    source_byte_size: int
+    profile_name: str
+    profile_version: int
+    profile_spec_sha256: str
+    latest_run: RunSummary | None
+    retraction: RetractionRecord | None
+
+
+@dataclass(frozen=True, slots=True)
+class BatchDetail:
+    summary: BatchSummary
+    runs: list[ValidationRun]
+
+
+@dataclass(frozen=True, slots=True)
+class UnresolvedReference:
+    """A value in a not-yet-committed batch that the catalog could not resolve."""
+
+    code: str
+    column: str | None
+    raw_value: str | None
+    occurrences: int
+    first_line: int | None
+    batch_ids: tuple[UUID, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class BatchRollupRow:
+    """One committed batch's reviewed validation counts (for the quality screen)."""
+
+    batch_id: UUID
+    dataset_kind: str
+    origin: str
+    committed_at: datetime
+    rows_total: int
+    rows_accepted: int
+    rows_rejected: int
+    rows_with_warnings: int
+    duplicate_key_groups: int
+    issues_by_code: dict[str, int]
 
 
 @dataclass(frozen=True, slots=True)
@@ -254,6 +361,31 @@ class IngestionRepository(Protocol):
         after: int | None,
         limit: int,
     ) -> list[RowIssueRecord]: ...
+
+    # read models for lists, history and quality screens
+    def list_batch_summaries(
+        self,
+        *,
+        store_id: UUID | None,
+        states: Sequence[BatchState] | None,
+        before: tuple[datetime, UUID] | None,
+        limit: int,
+    ) -> list[BatchSummary]: ...
+    def get_batch_summary(self, batch_id: UUID) -> BatchSummary | None: ...
+    def list_validation_runs(self, batch_id: UUID) -> list[ValidationRun]: ...
+    def get_raw_row(self, batch_id: UUID, line_number: int) -> tuple[str, ...] | None: ...
+    def list_profiles(
+        self, *, kind: DatasetKind | None, latest_only: bool
+    ) -> list[MappingProfile]: ...
+    def unresolved_references(
+        self, store_id: UUID | None, limit: int
+    ) -> list[UnresolvedReference]: ...
+    def observed_extent(self, store_id: UUID, as_of: datetime) -> tuple[date, date] | None: ...
+    def coverage_records_as_of(
+        self, store_id: UUID, start: date, end: date, as_of: datetime
+    ) -> list[CoverageRecord]: ...
+    def batch_rollup_as_of(self, store_id: UUID, as_of: datetime) -> list[BatchRollupRow]: ...
+    def count_pending_batches(self, store_id: UUID) -> int: ...
 
     # commit, retraction, and committed-data checks
     def lock_store(self, store_id: UUID, *, exclusive: bool) -> None: ...
