@@ -101,9 +101,69 @@ stable; do not renumber them.
 - **I-F2 Quantile monotonicity.** For quantile levels `p1 < p2`, `Q(p1) ≤ Q(p2)`.
 - **I-F3 Support.** All demand quantiles are ≥ 0.
 - **I-F4 Determinism.** The same inputs, config, code version, and seed produce
-  identical outputs.
+  identical outputs (bitwise on one platform fingerprint; see I-F12).
 - **I-F5 Explicit uncertainty.** Every stored forecast has a full quantile set.
   A point forecast cannot be stored without its distribution.
+- **I-F6 Immutability.** Forecast rows are never updated or deleted. The
+  application role has INSERT and SELECT only on `forecasting` tables. Scoring and
+  backtesting write only to `evaluation` tables.
+- **I-F7 Calendar-preserving missing data.** Every date of a training window keeps
+  its calendar position and has a state (usable, or masked as missing, censored, or
+  pre-exposure). No operation removes a date, compresses the time axis, changes a lag,
+  shifts a weekday, alters seasonal phase, or changes target alignment. A masked day
+  is never given a number, never counted in a sample size, never interpolated. Models
+  see usable values only with their dates. Equivalent representations of the same
+  calendar series (dense with a mask, sparse dated list) give bitwise-identical
+  output. Translating every date (history, origin, targets) by an integer number of
+  days leaves all quantiles unchanged. Deleting a masked date and renumbering
+  positions is **not** an equivalent representation; code that does so is a defect and
+  changes the output of every model that uses lags, weekdays, or calendar weights on a
+  gapped series. Replacing a missing day by an observed
+  zero changes the input hash.
+- **I-F8 Censoring exclusion.** A `possibly_censored` day contributes to no
+  estimate. Changing its quantity leaves the forecast bitwise unchanged.
+- **I-F9 Integer support.** For a discrete base unit (`each`) every quantile, window
+  quantile, and sample is a nonnegative integer. The mean need not be.
+- **I-F10 Aggregation.** A window mean equals the sum of its daily means (analytic).
+  Window quantiles are quantiles of cumulative samples drawn from the model's joint
+  predictive, never sums of daily quantiles. A window of one day equals the daily
+  marginal within Monte Carlo tolerance.
+- **I-F11 Eligibility and fallback.** A model never runs when ineligible. Every
+  attempted model and its reason is recorded. A forecast never silently differs from
+  the requested model.
+- **I-F12 Order independence and seeded streams.** A series' output depends only on
+  its own series, config, code, platform fingerprint, and a seed derived from
+  `(run_seed, store, product, role)`. It does not depend on other series or on
+  processing order. Across platform fingerprints, replay agrees within a stated
+  tolerance rather than bitwise.
+- **I-F13 Totality.** For any valid training series a model returns a valid result
+  or a typed failure. It never raises, and never emits NaN or infinity.
+- **I-F14 Provenance completeness.** Every stored series result has an input hash,
+  config hash, code version, platform fingerprint, `as_of`, and seed. Re-reading the
+  same `as_of` reproduces the input hash.
+- **I-F15 Estimated labelling.** Every forecast value has `value_kind = 'estimated'`,
+  enforced by a database constraint.
+- **I-F16 Completed origin.** The origin date is earlier than the store-local
+  current date, and `as_of` is strictly earlier than now.
+- **I-F17 Window dependence is stated.** Every window distribution records the
+  method and dependence assumption used to derive it.
+- **I-F18 Run completeness.** For a run requesting `n` distinct (store, product)
+  pairs there are exactly `n` primary results, each `produced` or `not_produced`, and
+  a baseline result for each produced primary. No requested product silently
+  disappears and none is added.
+- **I-F19 Window consistency.** Window quantiles are nondecreasing in the window length
+  `k`, and a window does not change when the requested horizon grows. Windows are
+  running sums along common sample paths.
+- **I-F20 Exposure honesty.** SKU age is never inferred or fabricated.
+  `exposure_start` comes only from positive sales or positive on-hand snapshots, its
+  basis is stored, and only covered zero days before it are masked as pre-exposure.
+  A product with positive evidence before the window has nothing masked.
+- **I-F21 Outcome taxonomy.** A `not_produced` result has exactly one reason code
+  chosen by the gate ladder (first match wins), stores every condition that held, and
+  has no distribution rows. Only `produced` results have distributions.
+- **I-F22 Preview equivalence.** A preview writes nothing. Repeating it with the same
+  `as_of` returns the same `content_sha256`, and a later persisted run of the same
+  request carries the same value.
 
 ## Evaluation (I-E)
 
@@ -116,6 +176,27 @@ stable; do not renumber them.
   metrics and counted. They are never scored as zero.
 - **I-E4 Censoring.** Periods flagged as censored are reported separately from
   uncensored periods.
+- **I-E5 Evaluation does not mutate or leak.** Backtest fold forecasts are
+  unchanged when any observation after the fold origin is perturbed. Evaluation
+  never updates a stored forecast.
+- **I-E6 Undefined is not zero.** A metric with a zero denominator (WAPE, relative
+  bias, wQL with zero actuals; MASE with zero scale or too few pairs) is `null` with a
+  reason code. It is never 0, infinity, or NaN.
+- **I-E7 Pooled aggregation.** Cross-series aggregates are ratios of sums. A mean of
+  per-series ratios is reported only under its own label.
+- **I-E8 Proper scoring.** Under a known generating process, the true quantile
+  function has expected pinball loss no greater than any perturbed forecast, within
+  stated Monte Carlo tolerance.
+- **I-E9 Comparability.** A model and its baseline are compared on the identical set
+  of (series, origin, target date). Ineligible cases are counted per model.
+- **I-E10 Strata partition.** Every target day is in exactly one of
+  `uncensored_confirmed`, `uncensored_unverified`, `censored`, `missing`, and the
+  stratum counts sum to the total.
+- **I-E11 Evidence class.** Every backtest and score carries an evidence class (A
+  statistical rolling-origin, B knowledge-time replay, C prospective). A class B request
+  is never answered with class A results; an origin whose knowledge time cannot be
+  reconstructed is excluded and counted. No class A result is presented as expected
+  production error.
 
 ## Simulation (I-S)
 

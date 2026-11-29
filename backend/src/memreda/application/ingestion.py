@@ -708,12 +708,14 @@ class IngestionService:
             # get a fresh snapshot after the wait and see that commit. Together with the
             # strict as_of rule this makes the answer for a fixed as_of final (I-D11).
             tx.ingestion.lock_store(store_id, exclusive=False)
+            claims = tx.ingestion.coverage_batches_as_of(store_id, start, end, knowledge)
             entries = fold_daily_sales(
                 product_ids=products,
                 start=start,
                 end=end,
                 aggregates=tx.ingestion.sales_aggregates(store_id, products, start, end, knowledge),
-                coverage=tx.ingestion.coverage_as_of(store_id, start, end, knowledge),
+                coverage=[(s, e) for s, e, _ in claims],
+                coverage_batches=claims,
                 inventory=tx.ingestion.inventory_evidence(
                     store_id, products, start, end, knowledge
                 ),

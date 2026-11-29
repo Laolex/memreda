@@ -12,6 +12,7 @@ const NAV = [
   { to: "/import", label: "Data Import" },
   { to: "/quality", label: "Data Quality" },
   { to: "/history", label: "History" },
+  { to: "/forecast", label: "Forecast" },
 ] as const;
 
 /** The data-origin banner: shown on every screen, so demonstration data is never mistaken

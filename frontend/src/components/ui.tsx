@@ -148,7 +148,7 @@ export function OriginBadge({ origin }: { origin: string }) {
 const PROVENANCE: Record<string, string> = {
   observed: "Taken directly from a source row.",
   derived: "Computed exactly from observed rows (for example a sum of receipt lines).",
-  estimated: "Produced by a model. Not used anywhere yet.",
+  estimated: "Produced by a model. An estimate of demand, never a recorded sale.",
 };
 
 /** Every quantity is labelled observed, derived or estimated (product rule). */

@@ -37,7 +37,8 @@ function token(tenant: string, subject: string, roles: string[]): string {
   return out.replace(/^Authorization:\s*/, "");
 }
 
-/** Prepares real tenants in the test database: one live, one demonstration. */
+/** Prepares real tenants in the test database: two live (one per test file that writes live
+ * data) and one demonstration. */
 export default function globalSetup(): void {
   backend(["alembic", "upgrade", "head"]);
   const stamp = new Date().toISOString().replace(/[^0-9]/g, "").slice(0, 14);
@@ -49,6 +50,14 @@ export default function globalSetup(): void {
     "--name",
     `E2E Synthetic Retailer ${stamp}`,
   ]);
+  const forecastTenant = backend([
+    "python",
+    "-m",
+    "memreda.admin",
+    "create-tenant",
+    "--name",
+    `E2E Synthetic Forecast Retailer ${stamp}`,
+  ]);
   const seeded = backend(["python", "-m", "memreda.admin", "seed-demo"]);
   const demoTenant = /demonstration tenant ([0-9a-f-]{36})/.exec(seeded)?.[1];
   if (!demoTenant) throw new Error(`could not read the demo tenant id from: ${seeded}`);
@@ -57,6 +66,10 @@ export default function globalSetup(): void {
       tenantId: liveTenant,
       tenantName: `E2E Synthetic Retailer ${stamp}`,
       token: token(liveTenant, "e2e.analyst@example.test", ["analyst"]),
+    },
+    forecastLive: {
+      tenantId: forecastTenant,
+      token: token(forecastTenant, "e2e.forecaster@example.test", ["analyst"]),
     },
     demo: {
       tenantId: demoTenant,

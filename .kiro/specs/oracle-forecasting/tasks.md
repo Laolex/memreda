@@ -1,0 +1,496 @@
+# Tasks: ORACLE Probabilistic Forecasting
+
+Specification only. No task here is started. Revision 2 restructured the plan: a
+usable, stateless **forecast preview** now comes first, and persistence, extra
+models, and heavier evaluation follow. Every task ends with `make verify`;
+integration tasks also need `make db-up`; UI tasks add `make frontend-e2e`.
+Invariant markers use `@pytest.mark.invariant("I-…")`. Task 9 narrows
+`NOT_YET_IMPLEMENTED` in `test_invariant_coverage.py` as invariants get tests, so
+the meta-test guards the new IDs too.
+
+Principle: move the first working forecast forward, not the rigor back. The slice
+keeps tenant isolation, missing-versus-zero, calendar preservation, censoring
+exclusion, seeded streams, provenance, leakage tests, fault injection, explicit
+eligibility and failure, and no confidence score. It defers only what a working
+forecast does not need: tables, scipy, extra models, class B, and live scoring.
+
+## Implementation status
+
+Updated as tasks complete. Findings that changed the specification are listed under the task.
+
+- [x] **Task 1** (coverage batch id). `DailySalesEntry.coverage_batch_id` (additive), exposed by
+  `GET /daily-sales`; `docs/data-contracts.md` updated. Unit and integration tests, including
+  retraction visible as of an earlier knowledge time (I-D11).
+- [x] **Task 2** (streams, canonical hashing, run metadata). No third-party dependency.
+  *Finding:* with 53 bits, the top uniform `(2^53 - 1 + 0.5) / 2^53` rounds to exactly 1.0 in
+  float64, breaking "strictly inside (0, 1)". The stream now uses 52 bits (design 8.3 updated).
+  The test that found it is kept. Seeds are 63-bit so they fit PostgreSQL `bigint`.
+- [x] **Task 3** (calendar-indexed series, exposure, gates, taxonomy). Modules
+  `forecasting/domain/{flags,config,series,gates,hashing}.py`. 50 unit tests and 13 property tests.
+  The input-hash golden value was derived independently (plain `hashlib` and `json`) and then
+  compared with the implementation. Mutation check: six re-introduced faults (axis compression,
+  missing as zero, censored quantity kept, weekday by position, ADI off by one, exposure-day
+  boundary) are each caught; one survivor exposed a missing boundary test, now added.
+  *Findings that changed the spec:* G3 is an explicit counterfactual and G4 is reported only when
+  `span >= 14` (design 3.4); `unclassified` series class; contract defects (gaps, duplicates,
+  wrong end date, inconsistent day records) raise `SeriesContractError`, while data-contract
+  violations (negative, over-limit, fractional for a discrete unit) are returned as G0
+  `unsupported_input`, never raised.
+- [x] **Task 4** (distributions, baselines, eligibility, `slice_v0`). Modules `quantiles`,
+  `distributions` (`Empirical`), `eligibility` (matrix as data), `models/{base,residual,seasonal_naive,
+  historical_mean,naive,registry}`, `policy`, and the public `forecasting/api.py`. No new dependency.
+  *Decisions and findings:*
+  - Distributions use integer counts and exact fractions, so a quantile is the smallest observed value
+    whose CDF reaches the level, with no tolerance (the earlier 1e-12 epsilon is unnecessary).
+  - The import contract "forecasting never imports ingestion or catalog" (ADR 0006) was added now,
+    not in task 9. Two existing boundary tests used `forecasting -> ingestion.api` as their example of
+    an allowed import; they now use `simulation`, and new tests prove the contract by injection.
+  - `historical_mean` also requires enough usable days inside its 56-day sample, which is stricter
+    than the whole-series minimum in the original matrix.
+  - `slice_v0` baseline role is `historical_mean` else `naive`, never the primary's model (design 4.3).
+  - A series that fails a data gate (including G0, where no series exists) goes through
+    `reject_series`; no model is asked anything.
+  - Mutation check: twelve re-introduced faults across models, policy and distributions are each
+    caught. The first run let one survive: residual pairs computed by position instead of calendar
+    date passed every test because the brute-force comparison used a gap-free series. Unit and
+    property tests now compare against an independent calendar definition on gappy series.
+- [x] **Task 5** (class A evaluation, pure). Modules `evaluation/domain/{evidence,strata,metrics,
+  bootstrap,compare,rolling,report}.py` and `evaluation/api.py`. No new dependency.
+  *Decisions and findings:*
+  - Per-target losses and every ratio of sums are exact `Fraction`s, so a model compared with
+    itself has skill exactly 0 and no tolerance can hide a defect. Only the Wilson interval and
+    the bootstrap use floats (bootstrap in a fixed order, one counter-based stream per resample).
+  - Each fold's training series is built from a date-sliced prefix of the history, with
+    exposure evidence taken from that same prefix. Leakage tests rewrite everything after an
+    origin (hand-written and Hypothesis-generated) and require bitwise-equal fold forecasts.
+  - A model that is ineligible, fails, or sits behind a failed data gate at an origin is counted by
+    reason in `RollingResult.unavailable`; it is never scored as zero (I-E9).
+  - Two models are compared only on targets both produced. If they disagree on the actual or the
+    stratum of the same target, that is a defect and raises.
+  - The evaluation module has its own import contract: no `ingestion`, no `catalog`.
+  - The bootstrap first used prefix sums over resampled blocks; it now draws explicit origin
+    indices (`draw_origin_indices`) so the resampling itself is testable.
+  - **Consequence for task 6:** the default minimum of 200 targets per group (R15.7) withholds
+    small groups. A preview of a few products and origins will show pooled numbers but withhold
+    most slices (per class, per horizon bucket). The UI must show "withheld, N of 200 needed",
+    never a number computed from too little data.
+  - Mutation check: sixteen re-introduced faults (future exposure evidence, a prefix one day too
+    long, wrong pinball sign, WAPE as a mean of ratios, zero-denominator as zero, censored
+    targets in the comparison, a shared bootstrap stream, and others) are each caught.
+- [x] **Task 6** (preview service and endpoint). `application/forecasting.py`
+  (`ForecastingService.preview`), `web/forecasting.py` (`POST /api/v1/forecast-previews`),
+  `ForecastingPorts`, wiring in `app.py`, output/config/content hashes in
+  `forecasting/domain/hashing.py`, reason texts (`REASON_TEXT`). Regenerated frontend types.
+  *Decisions and findings:*
+  - One read at one knowledge time `K` under the store's shared lock, then pure computation. The
+    leakage test commits a late sales file, a late coverage claim and a retraction after `K` and
+    requires the response at `K` to be byte-identical, and shows the later `K` does see them.
+  - A viewer may preview (it writes nothing; D-F20). Row counts in 12 tables are unchanged after
+    previews.
+  - `content_sha256` covers the request (store, origin, horizon, `as_of`, seed, config hash) and,
+    per product in request order, outcome, reason, input hash and output hashes. The comparison
+    has its own `comparison_sha256` and is not part of the content hash, so a persisted run
+    without a comparison can carry the same value (I-F22).
+  - Two response models named `StoreOut` / `ProductOut` collided in OpenAPI, which silently
+    renamed the catalog schemas and broke the frontend type aliases. Renamed to
+    `PreviewStoreOut` / `PreviewProductOut`; a unit test now fails on any module-prefixed schema.
+  - **Performance, measured on an Intel m5-6Y57 laptop (4 threads), synthetic 182-day series:**
+    the first version took 46 s for 20 products with a 4-origin comparison. Profiling showed time
+    in repeated `Fraction` arithmetic, per-draw stream calls and per-sample residual lists. Fixes,
+    each tested against the plain definition it replaced (`test_forecast_fast_paths.py`):
+    cached quantile grid and exact mean in `Empirical` (bisect, integer mean); per-target losses
+    computed once in integer millionths; residuals counted once per lag per series (view memo);
+    one block of uniforms per bootstrap resample. A preview computes a bootstrap interval for the
+    **pooled** comparison only; other slices keep their exact point skill and carry
+    `interval_not_computed`. Batch reports (`build_class_a_report` default) still bootstrap every
+    slice.
+  - Measured after the fixes (seconds): 1 product 0.2 / 0.5 / 0.8 / 1.3; 5 products 0.4 / 2.5 /
+    4.2 / 6.5; 20 products 1.8 / 9.9 / 20.8 / 36.1, for no comparison / 4 origins / 8 origins /
+    8 origins x 14 days at horizon 28. Limit set from these: **products x comparison origins
+    <= 80** (`preview_comparison_too_large`), plus 20 products, 8 origins, spacing <= 28 days and
+    window plus comparison <= 366 days. These are measurements of one slow machine, not a
+    service-level promise.
+  - Mutation check: ten faults in the service (wrong knowledge time, coverage claims unnamed,
+    origin rule dropped, results reordered, seed missing from the hash, stock evidence ignored,
+    missing turned into zero, wrong not-found entity, window ignored, comparison of one product)
+    are each caught by the integration tests.
+- [x] **Task 7** (synthetic forecasting dataset). The demo seed adds store `DEMO-LAGOS-02` with
+  180 days for 12 SKUs, each one known process (`FORECAST_SKUS` in `seed.py`); 3 more seeded
+  batches (`EXPECTED_BATCHES` 5 to 8). An integration test requires every SKU to reach its
+  intended outcome (8 produced; `no_demand_observed`, `stale_history`, `cold_start`,
+  `censored_history`) and checks the states each was built to show (gaps, a 10-day stockout,
+  120 pre-exposure days, fractional kg, intermittent class). Breaking the stale or censored SKU
+  in the generator makes that test fail. The workspace store and its tests are unchanged.
+  *Consequence:* an existing demo tenant seeded with 5 batches counts as incomplete, so the next
+  `seed-demo` creates a new demonstration tenant id; the old one stays, labelled.
+- [x] **Task 8** (Forecast Explorer v0). `pages/Forecast.tsx`, `components/ForecastChart.tsx`
+  (SVG, no new dependency), `lib/forecast.ts` (pure: default origin, limits, chart geometry, a
+  defensive comparison reader). Route `/forecast` and a navigation entry.
+  *Decisions and findings:*
+  - Masked days are never drawn as values: the history line breaks and each masked day has its
+    own mark (`?` missing, `⚠` zero stock, `·` pre-exposure). A zero from a coverage claim is
+    drawn differently from a zero row. Forecasts are four nested bands plus the median; the
+    baseline median is an optional dashed overlay.
+  - Every forecast value is labelled estimated; the result says "Not stored". No multi-day
+    totals (the baselines define no joint distribution) and no composite confidence score.
+    A product that is not forecast says "Unknown demand: no forecast is made" with the reason
+    text, and its card hides the "model settings are defaults" caution (no model ran).
+  - The comparison panel names evidence class A, prints the L-E1 notice, shows withheld groups
+    as "Withheld: N of 200", and says how to get a number when everything is withheld.
+  - Screenshot review led to: 8 weeks of history by default (selectable 4 / 8 / 17), the mean
+    shown to two decimals with the exact value as a tooltip, the forecast legend hidden when
+    nothing is forecast, and the origin label kept inside the chart.
+  - **Demo data ages.** The seed ends on the day it runs, while the origin defaults to the
+    store-local yesterday. The page now shows "Latest data for this store: D … Use the latest
+    data date" (from the data-quality read), and the e2e test uses it, so it does not depend on
+    when the seed ran. The default stays yesterday: for a live retailer stale data must show.
+  - Tests: 100 Vitest tests (pure logic, page behaviour on typed synthetic fixtures). Playwright
+    against the real backend: the demo store (every SKU's outcome on screen) and a live tenant
+    (CSV uploaded through the import screen, committed, forecast; the three skipped days are
+    missing marks and the window's earlier days are counted as missing, not zero). The forecast
+    e2e test has its own live tenant: sharing one broke the workspace test's "no profile yet"
+    step, because test files run in any order.
+- [x] **Task 9** (slice hardening).
+  - Import contracts for forecasting and evaluation landed with tasks 4 and 5.
+  - `tests/unit/test_domain_purity.py`: an AST check that `forecasting/domain` and
+    `evaluation/domain` read no clock, global randomness, environment or files; it is shown to
+    catch 15 kinds of impurity and to allow pure code.
+  - `tests/property/test_fault_injection.py`: 14 faults applied to a copy of `src/` (never the
+    working tree), each run against named detector tests in a subprocess, plus a control run of
+    the unmodified copy. A fault counts as caught only on a test failure, not an import error.
+    *Finding:* "fractional quantities rounded to whole units" survived, because every residual
+    test used whole numbers; `test_residual_models_keep_fractional_quantities_exactly` was added.
+  - `test_invariant_coverage.py` now requires every I-F and I-E invariant except six listed
+    with the task that will test them (I-F6, I-F10, I-F15, I-F17, I-F19, I-E8), and fails if a
+    deferral goes stale. New markers: I-F5, I-F16, and a direct I-F12 test (a product's
+    forecast is identical alone, first, or last in a request).
+  - **Checkpoint (human), still open:** run the slice on a real-format CSV from a retailer.
+    None exists in the repository.
+
+## Delivery grouping
+
+| Delivery task | Spec tasks | Ends with | What exists afterwards |
+|---|---|---|---|
+| **06 Vertical slice: forecast preview** | 1-9 | Checkpoint on a real-format CSV | A user selects store and SKUs, sees history, forecast bands, a baseline comparison, flags, reasons, and provenance, on synthetic and on imported data. Nothing stored |
+| 07 Evaluation rigor and exposure | 10-12 | Policy comparison report | Full metrics, class A and B backtests, exposure from all history |
+| 08 Probabilistic models | 13-17 | Synthetic benchmark and a go/no-go on `negbin` | `negbin`, `tsb_empirical`, cumulative windows, scipy |
+| 09 Persistence and provenance | 18-20 | Persisted, replayable runs | Immutable forecast tables, idempotency, replay, API |
+| 10 Evaluation persistence and calibration | 21-23 | Stored backtests, live scoring | Class A, B, C evidence stored; calibration reports; Explorer v1 |
+| 11 Performance and limits | 24 | Measured limits | Caps, background-job decision |
+| 12 Evidence gate and close-out | 25-26 | Policy decision | Blocked on identified data |
+
+## Milestone 1: vertical slice (delivery 06)
+
+- [ ] 1. Ingestion read extension: coverage batch id
+  - Add `coverage_batch_id: UUID | None` to `DailySalesEntry` for `observed_zero`
+    entries that come from a coverage claim (additive). Expose it in
+    `GET /daily-sales` and the generated types. Update `data-contracts.md`.
+  - **Tests:** unit test of `fold_daily_sales` (coverage zero carries the id, explicit
+    zero row does not, sales day has `batch_ids`); integration test through the API,
+    including a retracted coverage batch absent at a later `as_of` and present at an
+    earlier one (I-D11).
+  - **Verify:** `make test-unit K="daily_sales" && make test-integration K="daily_sales"`
+  - _Requirements: R13.4, R22.2_ · Depends on: none
+
+- [ ] 2. Core kernel: streams, canonical hashing, run metadata
+  - `core/random.py`: counter-based `RandomSource` (scalar, plain Python integers),
+    `uniforms(start, n)`, `spawn(*key)`. `core/canonical.py`: canonical JSON and
+    `sha256_hex`. `core/runmeta.py`: code version (`MEMREDA_GIT_SHA`), lock hash
+    (`MEMREDA_LOCK_SHA256`), both `unknown` when unset, and a platform fingerprint.
+    **No new third-party dependency.**
+  - **Tests:** golden vectors for a fixed seed and for one `spawn`; uniforms inside the
+    open interval over 10^6 draws; a draw does not depend on other draws (random
+    access equals sequential); `spawn` stable and distinct per key; canonical JSON
+    goldens; `unknown` values are flagged, not omitted.
+  - **Verify:** `make verify`
+  - _Requirements: R11.1, R11.2, R11.5_ · Depends on: none
+
+- [ ] 3. Calendar-indexed series, exposure, gates, outcome taxonomy
+  - `forecasting/domain/series.py`: `DayState`, `DayInput`, `SeriesView`,
+    `TrainingSeries`, `build_series`, exposure rule with `exposure_basis` (`window_only`
+    in this milestone, flagged `exposure_window_only`), profile and classification,
+    gate ladder G0-G5, `contributing_conditions`, flag catalogue with severities,
+    `config.py`.
+  - **Tests:** state precedence; gate ladder, one case per gate and per overlap;
+    class boundaries at ADI 1.32 and CV² 0.49; **representation equivalence, calendar
+    translation invariance, alignment, lag semantics, masked-value irrelevance, and the
+    axis-compression negative control** (I-F7); a series with a date after the origin
+    cannot be built (I-F1); exposure cases (I-F20); `Product.created_at` is never an
+    input.
+  - **Verify:** `make test-unit K="series or gate or exposure" && make test-property K="series"`
+  - _Requirements: R2-R5, R7, R21_ · Depends on: 2
+
+- [ ] 4. Distributions, baseline models, slice policy
+  - `quantiles.py` (grid `q9-v1`, weighted type-1 quantile, quantization,
+    `validate_result`), `distributions.py` (`WeightedEmpirical`, `ResidualEmpirical`),
+    `models/` (`historical_mean`, `seasonal_naive`, `naive`), `eligibility.py` (matrix
+    as data, reason codes), `policy.py` (`slice_v0`, fallback chain),
+    `forecasting/api.py`.
+  - **Tests:** hand-computed small cases; discrete outputs integers (I-F9); ordered,
+    nonnegative, finite (I-F2, I-F3, I-F13); anchor fallback by calendar date; masked
+    anchor never replaced by another weekday; table-driven eligibility, one row per
+    matrix cell and reason code; chain records every attempt and `fallback_used` iff
+    used differs from requested (I-F11); a spy proves an ineligible model never runs;
+    censored-day invariance (I-F8); never raises on generated series.
+  - **Verify:** `make test-unit K="baseline or naive or mean or eligib or policy" && make test-property`
+  - _Requirements: R6, R8, R9, R11_ · Depends on: 3
+
+- [ ] 5. Quick evaluation (pure): class A for one request
+  - `evaluation/domain/metrics.py` (absolute error, signed error, pinball per level,
+    interval hits, WAPE and relative bias with `zero_actuals`, MASE rules),
+    `strata.py`, `bootstrap.py` (seeded block bootstrap), `compare.py` (skill, geometric
+    ratio), `rolling.py` (class A rolling origins on one read). Output states the
+    evidence class and the optimism notice.
+  - **Tests:** hand-computed values; `null` with reason for zero denominators (I-E6);
+    ratio-of-sums (I-E7); strata partition every target (I-E10); pinball properties
+    (I-E2); fold ordering and train-before-evaluate (I-E1); perturb everything after
+    `t_k`, folds unchanged (I-E5); identical target sets for compared models (I-E9);
+    missing actuals excluded and counted (I-E3); censored reported separately (I-E4);
+    a model compared with itself gives skill exactly 0.
+  - **Verify:** `make test-unit K="metric or strata or rolling or bootstrap" && make test-property K="metric or rolling"`
+  - _Requirements: R14.1-R14.2, R14.6-R14.8, R15, R16_ · Depends on: 4
+
+- [ ] 6. Preview service and endpoint
+  - `application/forecasting.py` (`preview`), `web/forecasting.py`
+    (`POST /forecast-previews`), per design §8.4a: one `daily_sales` read at a fixed
+    `K`, calendar-complete `DayInput`, generation per series with failure isolation,
+    completeness, comparison block (class A), provenance, `content_sha256`. Generated
+    OpenAPI types regenerated.
+  - **Tests (integration):** completeness for a request mixing every outcome (I-F18);
+    leakage at the database layer: a late batch, a coverage claim, and a retraction
+    recorded after `K` leave the result bitwise unchanged (I-F1, I-D11); missing versus
+    zero versus coverage; seeded stockouts excluded and counted; cross-tenant request
+    returns 404; demonstration tenant label present; repeated request gives identical
+    `content_sha256` (I-F4, I-F22); no table is written (row counts before and after).
+  - **Verify:** `make test-integration K="forecast_preview"`
+  - _Requirements: R2, R12.4, R13 (provenance only), R18, R21, R22_ · Depends on: 1, 5
+
+- [ ] 7. Synthetic forecasting dataset (labelled)
+  - Extend the seeder (`seed-demo`) with a labelled synthetic dataset of about 180
+    days, 12 SKUs, known processes: smooth weekly pattern, erratic, intermittent,
+    lumpy, a gappy series, a stockout run with zero-on-hand snapshots, a new SKU
+    (first sale inside the window), a no-demand SKU, a continuous-unit SKU, and a
+    series whose last days are missing. Every file and batch labelled synthetic. Stays
+    within 10,000 rows per file.
+  - **Tests:** the seeded tenant is `demonstration`; each SKU reaches the intended
+    outcome through the preview (a table of SKU to expected `reason_code` or
+    `produced`); the seeder stays idempotent.
+  - **Verify:** `make test-integration K="seed_demo"`
+  - _Requirements: R18.3, R20, R22.3_ · Depends on: 6
+
+- [ ] 8. Forecast Explorer v0 (UI)
+  - Page inside the existing app: store and SKU selection (existing product search),
+    history chart with state rendering (observed, observed zero, **missing as a gap**,
+    censored marker, pre-exposure), median and 50/80/90/98 percent bands, baseline
+    overlay and comparison panel with evidence-class label and optimism notice, flags
+    with text and severity, not-produced reasons with the data summary, provenance
+    panel and the "not stored" label, origin banner and demo badges.
+  - **Tests:** Vitest display rules (design §10.3): every number has an interval and an
+    `estimated` label, missing renders as a gap, not-produced renders its reason, no
+    composite score, evidence class always visible. Playwright against the real backend:
+    (a) synthetic tenant, all outcomes; (b) a live tenant: upload a CSV through the
+    existing import flow, commit, open the Explorer on it.
+  - **Verify:** `make verify && make frontend-e2e`
+  - _Requirements: R19, R22.4_ · Depends on: 6, 7
+
+- [ ] 9. Slice hardening
+  - Import-linter contracts (forecasting and evaluation do not import ingestion or
+    catalog). AST purity test for `forecasting/domain` and `evaluation/domain`.
+    Fault-injection suite for the faults the slice can express: leak one future day,
+    missing as zero, include censored days, **axis compression**, weekday shift after a
+    gap, pre-exposure zeros kept while claiming to mask, unsorted quantiles, integer
+    rounding, drop the baseline, mean of ratios for WAPE, silently omit a not-produced
+    product. Narrow `NOT_YET_IMPLEMENTED`.
+  - **Verify:** `make verify`
+  - _Requirements: R11, R20_ · Depends on: 8
+  - **Checkpoint (human):** run the slice on a real-format CSV from a retailer if one
+    exists, review the screens, and decide whether defaults, wording, or thresholds
+    need to change before milestone 2.
+
+## Milestone 2: evaluation rigor and exposure (delivery 07)
+
+- [ ] 10. Exposure evidence from all history
+  - Additive ingestion read `exposure_evidence(store, products, origin, as_of)`:
+    first positive sale date, first positive snapshot date, last positive sale date,
+    store data start, all as of `K` and active-batch aware. Wire into `build_series`
+    (`exposure_basis = all_history`). `pre_exposure_policy` `mask` and `keep`.
+  - **Tests:** as-of correctness (retraction before and after `K`, I-D11); a sale before
+    the window means no masking; first sale inside the window masks only covered zeros
+    before it; no evidence reaches `no_demand_observed`; basis flag switches.
+  - **Verify:** `make test-integration K="exposure"` and `make test-unit K="exposure"`
+  - _Requirements: R3.5_ · Depends on: 9
+
+- [ ] 11. Complete metrics and harness power controls
+  - Wilson intervals, reliability table, weighted quantile loss, interval coverage,
+    horizon buckets, class strata, minimum-points rule, full comparison with block
+    bootstrap, sparse-class handling.
+  - **Tests:** known-value Wilson; coverage in [0, 1]; minimum-points rule hides small
+    groups; power controls: a too-narrow forecaster is flagged under-covering; a model
+    against itself gives skill exactly 0; an oracle gives skill above 0 with an interval
+    excluding 0; on noise two models show significant skill no more often than the stated
+    rate (fixed seeds, tolerance justified); true quantiles minimize expected pinball
+    (I-E8).
+  - **Verify:** `make test-unit K="metric or calibration or power" && make test-property K="metric"`
+  - _Requirements: R15, R16_ · Depends on: 5
+
+- [ ] 12. Backtests: class A full protocol, class B, policy comparison
+  - Application service for a backtest (no persistence yet): class A over a store and
+    products, class B with reconstructability (`known_fraction`, refusal, exclusion
+    counts), `pre_exposure_policy` `mask` versus `keep` comparison, and a report
+    labelled with its class and optimism.
+  - **Tests (integration):** class B refuses backfilled history
+    (`knowledge_time_unreconstructable`) and is never answered with class A (I-E11);
+    class B works on progressively imported synthetic history; three-layer leakage test;
+    the policy comparison runs on the synthetic dataset.
+  - **Verify:** `make test-integration K="backtest"`
+  - _Requirements: R14_ · Depends on: 10, 11
+
+## Milestone 3: probabilistic models (delivery 08)
+
+- [ ] 13. Numerical dependencies and distribution families
+  - Add `numpy` and `scipy` (and a stubs package if `mypy --strict` needs it); ADR 0007
+    addendum with reasons. Vectorized stream (`uint64`) equal to the scalar form.
+    `BetaNegativeBinomial`, `GammaPoissonNB`, `ZeroInflatedEmpirical`, all with
+    `quantile`, `cdf`, `mean`, `spec`.
+  - **Tests:** verification V1 to V4 of design §11.6; vector stream equals scalar stream
+    exactly; CDF-definition properties (`F(Q(u)) >= u`, `F(Q(u) - 1) < u`) for every
+    family.
+  - **Verify:** `make verify`
+  - _Requirements: R9, R11_ · Depends on: 9
+
+- [ ] 14. `negbin` and the derivation gate
+  - Implement design §4.4.4 and Plan B. Run V5 to V8 (simulation-based calibration,
+    frequentist coverage under the stated process, level-shift negative control,
+    estimator study report).
+  - **Decision gate:** ship the Beta–NB model only if V5 and V6 pass within the stated
+    tolerances; otherwise ship Plan B and record why in the ADR. No unproved term is
+    added to rescue the model.
+  - **Tests:** hand-computed parameters on tiny series; `heavy_tail_posterior` failure
+    and fallback; low-volume, highly overdispersed, constant, single-positive inputs
+    return valid output or typed failures, never NaN (I-F13); censored invariance;
+    representation equivalence and translation invariance (I-F7).
+  - **Verify:** `make test-unit K="negbin" && make test-property K="negbin"`
+  - _Requirements: R8, R9, R11_ · Depends on: 13
+
+- [ ] 15. `tsb_empirical` and sensitivity report
+  - Implement design §4.4.5. Produce the sensitivity report over `alpha`, `beta`, and
+    prior on fixtures.
+  - **Tests:** daily marginal equals the mixture formula; moments equal pmf sums;
+    occurrence weights follow calendar distance (inserting masked days changes
+    `S1 + S0` as specified); sizes invariant to masked days; `p_tilde` matches the TSB
+    recursion when there are no gaps and the prior is negligible; fewer than 3 positives
+    is ineligible; integer quantiles for discrete products.
+  - **Verify:** `make test-unit K="tsb" && make test-property K="tsb"`
+  - _Requirements: R7, R8, R9_ · Depends on: 13
+
+- [ ] 16. Cumulative windows
+  - Shared-parameter Monte Carlo, `N = 10,000`, keyed streams, running sums on common
+    paths, tail-count rule, `window_mc` flag.
+  - **Tests:** window quantiles are never sums of daily quantiles (the Bernoulli
+    counterexample, I-F10); `k = 1` equals the daily marginal within Monte Carlo
+    tolerance; window mean is the analytic sum; `negbin` and `tsb_empirical` oracles
+    for mean and variance (design §5.4); window quantiles nondecreasing in `k` and
+    prefix-stable in `H` (I-F19); same seed same windows, different seed changes windows
+    and not daily marginals (I-F12); a fault that reuses one uniform for every day is
+    caught; baseline windows report `window_unavailable`.
+  - **Verify:** `make test-unit K="window" && make test-property K="window"`
+  - _Requirements: R10_ · Depends on: 14, 15
+
+- [ ] 17. Synthetic benchmark and checkpoint
+  - Reproducible script that runs all five models over generated processes (smooth,
+    erratic, intermittent, lumpy, level shift, censored, gappy, new SKU) through the
+    class A harness and writes a report labelled synthetic with generator seeds. It
+    shows implementation correctness and where models break, not real performance.
+  - **Verify:** the script's recovery assertions plus `make verify`. Then human review:
+    keep `rule_v1`, change defaults, or stop.
+  - _Requirements: R16, R20_ · Depends on: 12, 16
+
+## Milestone 4: persistence and provenance (delivery 09)
+
+- [ ] 18. Migration 0006 and repository
+  - Tables of design §7.1 including outcome and reason columns, exposure, `degraded`,
+    RLS, INSERT and SELECT only, mutation-rejecting triggers, CHECK constraints, the
+    not-produced-has-no-points trigger, and the run completeness constraint.
+  - **Tests (integration):** upgrade and downgrade on an empty database; app role cannot
+    UPDATE or DELETE; non-monotone, negative, non-integer-for-discrete rows rejected;
+    rows for a `not_produced` series rejected (I-F21); a run with a missing primary
+    result rejected (I-F18); cross-tenant read returns nothing; `value_kind` constraint
+    (I-F6, I-F15).
+  - **Verify:** `make db-up && make test-integration K="forecast_schema"`
+  - _Requirements: R13, R18, R21_ · Depends on: 9
+
+- [ ] 19. Persisted runs
+  - `create_run`: same pipeline as the preview, then one write transaction;
+    `client_request_id` idempotency including a concurrent double submit; atomicity;
+    preview equivalence.
+  - **Tests (integration):** the persisted run's `content_sha256` equals the preview's
+    for the same request (I-F22); same id returns the same run; concurrent submit
+    creates one run; injected failure leaves no rows; concurrent ingestion commit during
+    a run; order and composition independence of a series' output (I-F12); stored bytes
+    deterministic across two runs.
+  - **Verify:** `make test-integration K="forecast_run"`
+  - _Requirements: R12, R13_ · Depends on: 16, 18
+
+- [ ] 20. Replay and HTTP API for runs
+  - `verify` use case with tolerance classes, routers of design §9, OpenAPI, regenerated
+    types, `docs/api-v1.md` entries now that they exist.
+  - **Tests:** `verify` is `match`, still `match` after unrelated later imports, 
+    `match_within_tolerance` under a simulated fingerprint change, `mismatch` when stored
+    bytes are altered in a test database by the migrator role; role matrix; error codes;
+    no response contains a point forecast without its quantiles.
+  - **Verify:** `make verify`
+  - _Requirements: R12, R13.6, R18_ · Depends on: 19
+
+## Milestone 5: evaluation persistence, scoring, calibration (delivery 10)
+
+- [ ] 21. Migration 0007 and stored backtests
+  - Evaluation tables of design §7.5, repositories, backtest endpoints for classes A and
+    B, stored metrics, the L-E1 notice and `evidence_class` on every record.
+  - **Tests (integration):** stored forecasts byte-identical before and after evaluation
+    (I-F6, I-E5); metrics recomputable from stored points; permissions; size cap enforced;
+    `evidence_class` constraint (I-E11).
+  - **Verify:** `make test-integration K="backtest_store"`
+  - _Requirements: R14, R15, R16_ · Depends on: 12, 20
+
+- [ ] 22. Live scoring (class C) and calibration reports
+  - Append-only `live_score` rows keyed by `scored_as_of`; reliability tables and
+    horizon-bucket calibration; the score maturity lag.
+  - **Tests:** import later actuals, score, rescore later, earlier rows unchanged;
+    missing and censored handling; no write to `forecasting`.
+  - **Verify:** `make test-integration K="live_score"`
+  - _Requirements: R17_ · Depends on: 21
+
+- [ ] 23. Explorer v1 and persisted-run read model
+  - `GET /forecast-series/{id}/explorer`, runs list, track record panel with evidence
+    classes, Explorer reads stored runs as well as previews.
+  - **Tests:** payload against seeded data; every flag has text; track record empty state
+    reads "No backtest evidence"; Vitest and Playwright updated.
+  - **Verify:** `make verify && make frontend-e2e`
+  - _Requirements: R19_ · Depends on: 22
+
+## Milestone 6: performance (delivery 11)
+
+- [ ] 24. Measurement and limits
+  - `make measure-forecasting` with `MEASURE` lines for: 100 products x `W = 366` x
+    `H = 28` end to end, windows at `N = 10,000`, `negbin` quantiles at a mean of 1e5,
+    a backtest of 100 series x 26 origins x 3 models, the largest run's write, memory
+    high-water mark, a scaling check at `n` and `2n`. Set `MAX_PRODUCTS_PER_RUN`,
+    `MAX_HORIZON`, preview limits, and backtest caps from the numbers; decide on
+    background jobs.
+  - **Verify:** run the target; limits documented with date and machine.
+  - _Requirements: R12.5_ · Depends on: 23
+
+## Milestone 7: evidence and close-out (delivery 12)
+
+- [ ] 25. Evidence gate
+  - Needs identified data: pilot retailer files or an agreed dataset with a licence
+    review (open). Run a pre-registered class A and, if reconstructable, class B
+    backtest; store them; attach their ids to the policy version; decide the ETS gate,
+    `pre_exposure_policy`, and default changes. Without data this task is **blocked** and
+    every forecast keeps `params_default_unvalidated`.
+  - _Requirements: R16.4, R20_ · Depends on: 21
+
+- [ ] 26. Close-out
+  - Steering and docs updated to what exists, task statuses, ADR addenda, README status,
+    `make verify`, `make db-migrate`, `make test`.
+  - _Depends on:_ all

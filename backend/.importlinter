@@ -119,6 +119,24 @@ ignore_imports =
     memreda.** -> memreda.ingestion.api
 unmatched_ignore_imports_alerting = none
 
+[importlinter:contract:forecasting-no-data-modules]
+name = Forecasting never imports ingestion or catalog (the application layer adapts data into a TrainingSeries)
+type = forbidden
+source_modules =
+    memreda.forecasting
+forbidden_modules =
+    memreda.ingestion
+    memreda.catalog
+
+[importlinter:contract:evaluation-no-data-modules]
+name = Evaluation never imports ingestion or catalog (the application layer supplies history)
+type = forbidden
+source_modules =
+    memreda.evaluation
+forbidden_modules =
+    memreda.ingestion
+    memreda.catalog
+
 [importlinter:contract:forecasting-public-api]
 name = Other modules use memreda.forecasting only through memreda.forecasting.api
 type = protected

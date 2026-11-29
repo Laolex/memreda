@@ -1045,6 +1045,20 @@ class SqlIngestionRepository:
         )
         return [(r.start_date, r.end_date) for r in rows]
 
+    def coverage_batches_as_of(
+        self, store_id: UUID, start: date, end: date, as_of: datetime
+    ) -> list[tuple[date, date, UUID]]:
+        rows = self._conn.execute(
+            text(
+                "SELECT c.start_date, c.end_date, c.batch_id FROM ingestion.coverage_record c"
+                " WHERE c.tenant_id = :tenant AND c.store_id = :store"
+                " AND c.start_date <= :end AND c.end_date >= :start"
+                f" AND c.batch_id IN ({_ACTIVE_AS_OF})"
+            ),
+            self._params(store=store_id, start=start, end=end, as_of=as_of),
+        )
+        return [(r.start_date, r.end_date, r.batch_id) for r in rows]
+
     def inventory_evidence(
         self, store_id: UUID, product_ids: Sequence[UUID], start: date, end: date, as_of: datetime
     ) -> list[InventoryEvidence]:

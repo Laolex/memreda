@@ -22,10 +22,19 @@ Implemented and tested:
 - Data Workspace web app (ADR 0005): Command Center, Catalog, Data Import,
   Data Quality and History pages over the catalog and ingestion APIs, with a
   labelled demonstration tenant. Development-token sign-in only.
+- ORACLE forecast preview, first slice (`.kiro/specs/oracle-forecasting/`, ADR 0006-0008):
+  `POST /api/v1/forecast-previews` computes baseline forecasts (seasonal naive, historical
+  mean, naive) as nine-quantile distributions for up to 20 products, with a class A
+  rolling-origin comparison labelled optimistic, and stores nothing. The Forecast page shows
+  history (missing days as gaps, stockout days left out), forecast bands, reasons for products
+  that cannot be forecast, and provenance hashes. The demo seed includes a 180-day synthetic
+  forecasting store. Every forecast carries `params_default_unvalidated`: no accuracy claim is
+  made, and none can be until there is identified data.
 
-Not implemented: forecasting, evaluation, simulation, optimization,
-recommendation generation, and catalog editing in the UI beyond stores,
-aliases and mapping profiles. Contracts:
+Not implemented: stored forecasts, the probabilistic models (`negbin`, `tsb_empirical`),
+cumulative multi-day windows, knowledge-time (class B) and prospective (class C) evaluation,
+simulation, optimization, recommendation generation, and catalog editing in the UI beyond
+stores, aliases and mapping profiles. Contracts:
 `docs/api-v1.md`, `docs/data-contracts.md`.
 
 Create a tenant before using the API:

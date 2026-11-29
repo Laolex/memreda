@@ -539,6 +539,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/forecast-previews": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Forecast Preview
+         * @description Compute a forecast for 1 to 20 products of one store. Nothing is stored.
+         *
+         *     Repeating the request with the same ``as_of`` returns the same ``content_sha256``.
+         */
+        post: operations["create_forecast_preview_api_v1_forecast_previews_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -795,6 +817,17 @@ export interface components {
             /** Zero On Hand Snapshots */
             zero_on_hand_snapshots: number;
         };
+        /** ChainEntryOut */
+        ChainEntryOut: {
+            /** Model Id */
+            model_id: string;
+            /** Version */
+            version: string;
+            /** Status */
+            status: string;
+            /** Reasons */
+            reasons: string[];
+        };
         /** CommitIn */
         CommitIn: {
             /** Validation Run */
@@ -815,6 +848,26 @@ export interface components {
             coverage_record_id: string | null;
             /** Coverage Dates Without Rows */
             coverage_dates_without_rows: string[];
+        };
+        /** CompareIn */
+        CompareIn: {
+            /**
+             * Origins
+             * @default 4
+             */
+            origins: number;
+            /**
+             * Spacing Days
+             * @default 7
+             */
+            spacing_days: number;
+        };
+        /** CompareOut */
+        CompareOut: {
+            /** Origins */
+            origins: number;
+            /** Spacing Days */
+            spacing_days: number;
         };
         /** ConversionIn */
         ConversionIn: {
@@ -844,6 +897,15 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+        };
+        /** CountsOut */
+        CountsOut: {
+            /** Requested */
+            requested: number;
+            /** Produced */
+            produced: number;
+            /** Not Produced */
+            not_produced: number;
         };
         /** CoverageIn */
         CoverageIn: {
@@ -914,6 +976,8 @@ export interface components {
             zero_on_hand_snapshots: number;
             /** Censoring */
             censoring: string;
+            /** Coverage Batch Id */
+            coverage_batch_id?: string | null;
         };
         /** DailySalesPage */
         DailySalesPage: {
@@ -965,6 +1029,28 @@ export interface components {
          * @enum {string}
          */
         DatasetKind: "sales_daily" | "sales_lines" | "inventory_snapshot";
+        /** DayForecastOut */
+        DayForecastOut: {
+            /**
+             * Target Date
+             * Format: date
+             */
+            target_date: string;
+            /** Horizon Step */
+            horizon_step: number;
+            /** Median Base Qty */
+            median_base_qty: string;
+            /** Mean Base Qty */
+            mean_base_qty: string;
+            /** Quantiles */
+            quantiles: {
+                [key: string]: string;
+            };
+            /** Derivation */
+            derivation: {
+                [key: string]: unknown;
+            };
+        };
         /**
          * DecisionAction
          * @enum {string}
@@ -1026,6 +1112,26 @@ export interface components {
                 [key: string]: unknown;
             };
         };
+        /** ExposureOut */
+        ExposureOut: {
+            /** Start */
+            start: string | null;
+            /** Basis */
+            basis: string;
+            /** Policy */
+            policy: string;
+            /** Leading Days Masked */
+            leading_days_masked: number;
+        };
+        /** FlagOut */
+        FlagOut: {
+            /** Code */
+            code: string;
+            /** Severity */
+            severity: string;
+            /** Text */
+            text: string;
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -1040,6 +1146,22 @@ export interface components {
             status: "ok";
             /** Version */
             version: string;
+        };
+        /** HistoryDayOut */
+        HistoryDayOut: {
+            /**
+             * Date
+             * Format: date
+             */
+            date: string;
+            /** State */
+            state: string;
+            /** Quantity Base Qty */
+            quantity_base_qty: string | null;
+            /** Censoring */
+            censoring: string;
+            /** From Coverage */
+            from_coverage: boolean;
         };
         /** IssueCodeOut */
         IssueCodeOut: {
@@ -1142,6 +1264,145 @@ export interface components {
              */
             server_time: string;
             ingestion_limits: components["schemas"]["LimitsOut"];
+        };
+        /** PolicyOut */
+        PolicyOut: {
+            /** Policy Id */
+            policy_id: string;
+            /** Version */
+            version: string;
+            /** Primary Candidates */
+            primary_candidates: string[];
+            /** Baseline Candidates */
+            baseline_candidates: string[];
+            /** Comparators */
+            comparators: string[];
+        };
+        /** PreviewIn */
+        PreviewIn: {
+            /**
+             * Store Id
+             * Format: uuid
+             */
+            store_id: string;
+            /** Product Ids */
+            product_ids: string[];
+            /**
+             * Origin Date
+             * Format: date
+             */
+            origin_date: string;
+            /**
+             * Horizon Days
+             * @default 14
+             */
+            horizon_days: number;
+            /** As Of */
+            as_of?: string | null;
+            /**
+             * Seed
+             * @default 0
+             */
+            seed: number;
+            /**
+             * Policy
+             * @default slice_v0
+             * @constant
+             */
+            policy: "slice_v0";
+            /**
+             * @default {
+             *       "origins": 4,
+             *       "spacing_days": 7
+             *     }
+             */
+            compare: components["schemas"]["CompareIn"];
+            /**
+             * History Days
+             * @default 120
+             */
+            history_days: number;
+        };
+        /** PreviewOut */
+        PreviewOut: {
+            /**
+             * Persisted
+             * @default false
+             * @constant
+             */
+            persisted: false;
+            /**
+             * Value Kind
+             * @default estimated
+             * @constant
+             */
+            value_kind: "estimated";
+            /** Status */
+            status: string;
+            /** Data Origin */
+            data_origin: string;
+            store: components["schemas"]["PreviewStoreOut"];
+            /**
+             * Origin Date
+             * Format: date
+             */
+            origin_date: string;
+            /** Horizon Days */
+            horizon_days: number;
+            /**
+             * As Of
+             * Format: date-time
+             */
+            as_of: string;
+            /** Seed */
+            seed: number;
+            policy: components["schemas"]["PolicyOut"];
+            quantile_grid: components["schemas"]["QuantileGridOut"];
+            /** Config Sha256 */
+            config_sha256: string;
+            /** Content Sha256 */
+            content_sha256: string;
+            run_metadata: components["schemas"]["RunMetadataOut"];
+            counts: components["schemas"]["CountsOut"];
+            /** Series */
+            series: components["schemas"]["SeriesOut"][];
+            compare: components["schemas"]["CompareOut"];
+            /** Comparison */
+            comparison: {
+                [key: string]: unknown;
+            } | null;
+            /** Comparison Sha256 */
+            comparison_sha256: string | null;
+        };
+        /** PreviewProductOut */
+        PreviewProductOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Sku */
+            sku: string;
+            /** Name */
+            name: string;
+            /** Base Unit */
+            base_unit: string;
+            /** Is Discrete */
+            is_discrete: boolean;
+        };
+        /** PreviewStoreOut */
+        PreviewStoreOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Code */
+            code: string;
+            /** Name */
+            name: string;
+            /** Timezone */
+            timezone: string;
         };
         /** ProductIn */
         ProductIn: {
@@ -1320,6 +1581,25 @@ export interface components {
             /** Spec Sha256 */
             spec_sha256: string;
         };
+        /** ProvenanceOut */
+        ProvenanceOut: {
+            /** Input Sha256 */
+            input_sha256: string | null;
+            /** Input Format */
+            input_format: string;
+            /** Input Batch Ids */
+            input_batch_ids: string[];
+            /** Series Seed */
+            series_seed: number;
+            exposure: components["schemas"]["ExposureOut"] | null;
+        };
+        /** QuantileGridOut */
+        QuantileGridOut: {
+            /** Id */
+            id: string;
+            /** Levels */
+            levels: string[];
+        };
         /** RawRowOut */
         RawRowOut: {
             /** Line Number */
@@ -1359,6 +1639,45 @@ export interface components {
              */
             recorded_at: string;
         };
+        /** RoleOut */
+        RoleOut: {
+            /** Role */
+            role: string;
+            /** Outcome */
+            outcome: string;
+            /** Requested Model */
+            requested_model: string | null;
+            /** Model Id */
+            model_id: string | null;
+            /** Model Version */
+            model_version: string | null;
+            /** Reason Code */
+            reason_code: string | null;
+            /** Reason Text */
+            reason_text: string | null;
+            /** Reason Detail */
+            reason_detail: {
+                [key: string]: unknown;
+            };
+            /** Contributing Conditions */
+            contributing_conditions: string[];
+            /** Fallback Chain */
+            fallback_chain: components["schemas"]["ChainEntryOut"][];
+            /** Flags */
+            flags: components["schemas"]["FlagOut"][];
+            /** Degraded */
+            degraded: boolean;
+            /** Params */
+            params: {
+                [key: string]: unknown;
+            };
+            /** Forecast */
+            forecast: components["schemas"]["DayForecastOut"][];
+            /** Windows Unavailable Reason */
+            windows_unavailable_reason: string | null;
+            /** Output Sha256 */
+            output_sha256: string | null;
+        };
         /** RollupOut */
         RollupOut: {
             /**
@@ -1390,6 +1709,19 @@ export interface components {
                 [key: string]: number;
             };
         };
+        /** RunMetadataOut */
+        RunMetadataOut: {
+            /** Code Version */
+            code_version: string;
+            /** Lock Sha256 */
+            lock_sha256: string;
+            /** Platform */
+            platform: {
+                [key: string]: string;
+            };
+            /** Flags */
+            flags: string[];
+        };
         /** RunOut */
         RunOut: {
             /** Run Number */
@@ -1417,6 +1749,25 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+        };
+        /** SeriesOut */
+        SeriesOut: {
+            product: components["schemas"]["PreviewProductOut"];
+            /** Outcome */
+            outcome: string;
+            /** Reason Code */
+            reason_code: string | null;
+            /** Reason Text */
+            reason_text: string | null;
+            /** Data Summary */
+            data_summary: {
+                [key: string]: unknown;
+            } | null;
+            /** History */
+            history: components["schemas"]["HistoryDayOut"][];
+            primary: components["schemas"]["RoleOut"];
+            baseline: components["schemas"]["RoleOut"] | null;
+            provenance: components["schemas"]["ProvenanceOut"];
         };
         /**
          * Severity
@@ -2786,6 +3137,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DataQualityOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_forecast_preview_api_v1_forecast_previews_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PreviewIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreviewOut"];
                 };
             };
             /** @description Validation Error */

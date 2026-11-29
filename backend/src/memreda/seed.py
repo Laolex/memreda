@@ -14,6 +14,10 @@ Everything here is SYNTHETIC. It is never mixed with live data:
 
 The generated values are deterministic (a fixed seed); dates are relative to today so the
 windows are recent. No numbers here describe any real retailer.
+
+A second store, ``DEMO-LAGOS-02``, holds 180 days of forecasting history for 12 SKUs, each built
+from a known process so that it reaches one intended forecast outcome (``FORECAST_SKUS``). It is
+separate from the first store so the 35-day workspace story is unchanged.
 """
 
 from __future__ import annotations
@@ -40,7 +44,7 @@ from memreda.core.tenants import create_tenant
 from memreda.ingestion.api import ORIGIN_SEED, CoverageClaim
 
 DEMO_NAMESPACE = UUID("3b9c1d70-5c63-4a3b-9f0e-6f6f1f5f9a11")
-EXPECTED_BATCHES = 5
+EXPECTED_BATCHES = 8  # 5 workspace batches + 3 forecasting batches
 MAX_ATTEMPTS = 10
 
 
@@ -75,6 +79,46 @@ DAILY_HEADER = "Date,Item Code,Qty,Unit,Amount"
 LINES_HEADER = "Receipt,Line,Timestamp,Item Code,Qty,Price,Line Total"
 STOCK_HEADER = "Count Date,Item Code,On Hand"
 
+# ---- the forecasting store (task 05 spec, task 7): 180 days ending yesterday
+FORECAST_STORE = ("DEMO-LAGOS-02", "Demo Lagos Forecasting Branch (synthetic)")
+FORECAST_DAYS = 180
+FORECAST_CLAIM_DAYS = 120  # days 0..119 are claimed complete (coverage); 120..179 are not
+WEEKLY_PATTERN = (10, 12, 8, 9, 15, 20, 5)  # Monday..Sunday
+
+# (sku, name, base unit, pos code, intended outcome as the preview reports it)
+FORECAST_SKUS: list[tuple[str, str, str, str, str]] = [
+    ("DEMO-FC-SMOOTH", "Demo forecast: steady weekly seller", "each", "FC-01", "produced"),
+    ("DEMO-FC-ERRATIC", "Demo forecast: noisy weekly seller", "each", "FC-02", "produced"),
+    ("DEMO-FC-INTERMIT", "Demo forecast: sells on some days", "each", "FC-03", "produced"),
+    ("DEMO-FC-LUMPY", "Demo forecast: rare large sales", "each", "FC-04", "produced"),
+    ("DEMO-FC-GAPPY", "Demo forecast: missing upload days", "each", "FC-05", "produced"),
+    ("DEMO-FC-STOCKOUT", "Demo forecast: ran out for ten days", "each", "FC-06", "produced"),
+    ("DEMO-FC-NEWSKU", "Demo forecast: first sold 60 days ago", "each", "FC-07", "produced"),
+    ("DEMO-FC-KG", "Demo forecast: loose produce by weight", "kg", "FC-08", "produced"),
+    (
+        "DEMO-FC-NODEMAND",
+        "Demo forecast: listed, never sold",
+        "each",
+        "FC-09",
+        "no_demand_observed",
+    ),
+    (
+        "DEMO-FC-STALE",
+        "Demo forecast: no data in the last 10 days",
+        "each",
+        "FC-10",
+        "stale_history",
+    ),
+    ("DEMO-FC-COLD", "Demo forecast: only 8 days of data", "each", "FC-11", "cold_start"),
+    (
+        "DEMO-FC-CENSORED",
+        "Demo forecast: almost always out of stock",
+        "each",
+        "FC-12",
+        "censored_history",
+    ),
+]
+
 
 @dataclass(frozen=True, slots=True)
 class SeedReport:
@@ -84,6 +128,7 @@ class SeedReport:
     products: int = 0
     batches: int = 0
     incomplete_tenants: tuple[UUID, ...] = ()  # earlier failed attempts, left labelled demo
+    forecast_store_id: UUID | None = None
 
 
 def _csv(header: str, rows: list[str]) -> bytes:
@@ -236,11 +281,13 @@ def seed_demo(
         *,
         commit: bool = True,
         coverage: CoverageClaim | None = None,
+        store_id: UUID | None = None,
     ) -> UUID:
         nonlocal batches
         staged = _stage(data, filename)
+        target = store.id if store_id is None else store_id
         try:
-            batch = ingest.upload(seeder, store.id, profiles[kind], staged, origin=ORIGIN_SEED)
+            batch = ingest.upload(seeder, target, profiles[kind], staged, origin=ORIGIN_SEED)
         finally:
             staged.path.unlink(missing_ok=True)
         validated = ingest.validate(seeder, batch.id)
@@ -314,7 +361,108 @@ def seed_demo(
         f"{fmt(day(30))},POS-1001,5,each,",
     ]
     run("sales_daily", "demo_daily_day31_pending.csv", _csv(DAILY_HEADER, pending), commit=False)
-    return SeedReport(tenant_id, False, store.id, len(PRODUCTS), batches, tuple(incomplete))
+
+    # ---- the forecasting store: 180 days of known processes (batches 6 to 8)
+    forecast_store = catalog.create_store(seeder, NewStore(*FORECAST_STORE))
+    for sku, name, unit, code, _outcome in FORECAST_SKUS:
+        product = catalog.create_product(seeder, NewProduct(sku, name, unit))
+        catalog.add_alias(seeder, product.id, POS, "code", code)
+    first_day = today - timedelta(days=FORECAST_DAYS)  # day 179 is yesterday
+    daily, counts = forecast_history(first_day, random.Random(20260301))  # noqa: S311
+    claimed = [r for r in daily if r[0] < FORECAST_CLAIM_DAYS]
+    open_rows = [r for r in daily if r[0] >= FORECAST_CLAIM_DAYS]
+
+    def daily_csv(rows: list[tuple[int, str, str]]) -> bytes:
+        lines = [f"{fmt(first_day + timedelta(days=n))},{code},{qty},," for n, code, qty in rows]
+        return _csv(DAILY_HEADER, lines)
+
+    run(
+        "sales_daily",
+        "demo_forecast_daily_days001-120.csv",
+        daily_csv(claimed),
+        coverage=CoverageClaim(first_day, first_day + timedelta(days=FORECAST_CLAIM_DAYS - 1)),
+        store_id=forecast_store.id,
+    )
+    run(
+        "sales_daily",
+        "demo_forecast_daily_days121-180.csv",
+        daily_csv(open_rows),
+        store_id=forecast_store.id,
+    )
+    stock_lines = [
+        f"{first_day + timedelta(days=n):%Y-%m-%d},{code},{on_hand}" for n, code, on_hand in counts
+    ]
+    run(
+        "inventory_snapshot",
+        "demo_forecast_stock_counts.csv",
+        _csv(STOCK_HEADER, stock_lines),
+        store_id=forecast_store.id,
+    )
+    return SeedReport(
+        tenant_id,
+        False,
+        store.id,
+        len(PRODUCTS) + len(FORECAST_SKUS),
+        batches,
+        tuple(incomplete),
+        forecast_store_id=forecast_store.id,
+    )
+
+
+def forecast_history(
+    first_day: date, rng: random.Random
+) -> tuple[list[tuple[int, str, str]], list[tuple[int, str, int]]]:
+    """SYNTHETIC daily rows ``(day, pos code, quantity)`` and stock counts ``(day, code, on hand)``.
+
+    Day ``n`` is ``first_day + n``; day 179 is the origin (yesterday). Days 0 to 119 are later
+    claimed complete, so a day without a row there is a true zero; from day 120 on, a day
+    without a row is missing. Each SKU is one known process; see ``FORECAST_SKUS``.
+    """
+    daily: list[tuple[int, str, str]] = []
+    stock: list[tuple[int, str, int]] = []
+
+    def weekly(n: int) -> int:
+        return WEEKLY_PATTERN[(first_day + timedelta(days=n)).weekday()]
+
+    for n in range(FORECAST_DAYS):
+        # FC-01 smooth: the weekly rhythm with small noise
+        daily.append((n, "FC-01", str(max(0, weekly(n) + rng.randint(-1, 1)))))
+        # FC-02 erratic: the same rhythm with large noise
+        daily.append((n, "FC-02", str(max(0, weekly(n) + rng.randint(-8, 12)))))
+        # FC-03 intermittent: a sale on about one day in three, explicit zero rows otherwise
+        daily.append((n, "FC-03", str(rng.randint(1, 3) if rng.random() < 0.35 else 0)))
+        # FC-04 lumpy: rare, large sales
+        daily.append((n, "FC-04", str(rng.randint(5, 40) if rng.random() < 0.15 else 0)))
+        # FC-05 gappy: from day 120, uploads missed on every third day and on days 150 to 154
+        if not (n >= FORECAST_CLAIM_DAYS and (n % 3 == 0 or 150 <= n <= 154)):
+            daily.append((n, "FC-05", str(max(0, weekly(n) + rng.randint(-2, 2)))))
+        # FC-06 stockout: sales collapse on days 140 to 149, when the stock count shows zero
+        out = 140 <= n <= 149
+        sold = rng.randint(0, 2) if out else max(0, weekly(n) + rng.randint(-2, 2))
+        daily.append((n, "FC-06", str(sold)))
+        # FC-07 new SKU: no row before day 120 (claimed zeros there), sales from day 120
+        if n >= FORECAST_CLAIM_DAYS:
+            daily.append((n, "FC-07", str(rng.randint(2, 7))))
+        # FC-08 loose produce by weight: three decimals, never a whole-unit rule
+        kilos = max(0.0, weekly(n) * 0.4 + rng.uniform(-1.0, 1.0))
+        daily.append((n, "FC-08", f"{kilos:.3f}"))
+        # FC-09 listed, never sold: an explicit zero row every day
+        daily.append((n, "FC-09", "0"))
+        # FC-10 stale: nothing in the last 10 days before the origin
+        if n < FORECAST_DAYS - 10:
+            daily.append((n, "FC-10", str(max(0, weekly(n) + rng.randint(-2, 2)))))
+        # FC-11 cold start: only the last 8 days (claimed zeros before day 120 are pre-exposure)
+        if n >= FORECAST_DAYS - 8:
+            daily.append((n, "FC-11", str(rng.randint(1, 4))))
+        # FC-12 censored history: sells daily but is counted out of stock on all but 9 days
+        daily.append((n, "FC-12", str(rng.randint(1, 3))))
+
+        # stock counts: weekly for the stockout SKU, a zero count during its run
+        if n % 7 == 0 or out:
+            stock.append((n, "FC-06", 0 if out else 30))
+        if n % 20 != 3:  # FC-12 is counted at zero almost every day
+            stock.append((n, "FC-12", 0))
+    return daily, stock
 
 
 def _stage(data: bytes, filename: str) -> StagedUpload:

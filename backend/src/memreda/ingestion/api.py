@@ -425,6 +425,9 @@ class IngestionRepository(Protocol):
     def coverage_as_of(
         self, store_id: UUID, start: date, end: date, as_of: datetime
     ) -> list[tuple[date, date]]: ...
+    def coverage_batches_as_of(
+        self, store_id: UUID, start: date, end: date, as_of: datetime
+    ) -> list[tuple[date, date, UUID]]: ...
     def inventory_evidence(
         self, store_id: UUID, product_ids: Sequence[UUID], start: date, end: date, as_of: datetime
     ) -> list[InventoryEvidence]: ...

@@ -64,3 +64,29 @@ make test-property
 make test-integration   # requires `make db-up`
 make test-unit K="fields or units"   # K is passed to pytest -k
 ```
+
+## Forecasting and evaluation tests (task 05 spec)
+
+- Synthetic generators live in `tests/fixtures/synthetic/forecasting.py`, are seeded,
+  and are labelled synthetic in names, headers, and any report they feed.
+- Statistical tests state the tolerance and why (binomial or Monte Carlo standard
+  error) in a comment. No accuracy figure is asserted against an invented number.
+- Leakage tests exist at three layers: pure model, database preparation (late
+  batches, coverage claims, retractions), and backtest folds.
+- A fault-injection suite re-introduces known bugs and requires at least one
+  invariant test to fail for each. A surviving fault is a missing test.
+- The evaluation harness has power controls: it must flag a deliberately miscalibrated
+  forecaster, give skill exactly 0 for a model against itself, and not report
+  significant skill on pure noise more often than its stated rate.
+- Performance runs are opt-in (`make measure-forecasting`) and print `MEASURE` lines.
+  Limits are set from measurements, never before.
+- The domain-purity AST test forbids clock, global randomness, environment, and file
+  access inside `forecasting/domain` and `evaluation/domain`.
+- Calendar tests (task 3): representation equivalence, translation invariance, alignment,
+  lag semantics, masked-value irrelevance, and an axis-compression negative control.
+  Deleting a masked date is never a valid test of "equivalent" input.
+- Derivation tests for `negbin`: exact conjugacy by numerical integration, moment sums,
+  simulation-based calibration, coverage under the stated process, and a level-shift
+  negative control. A model whose verification fails is not shipped (Plan B).
+- Every `not_produced` reason has a fixture and a test; run completeness is tested on
+  requests that mix all outcomes.

@@ -1,0 +1,279 @@
+"""Selection policy, fallback chain and per-series generation (design 4.3, 4.5; I-F11, I-F13).
+
+A policy is a rule, not a performance judgement: an ordered candidate list per role. The
+runner tries candidates in order and records every attempt. A model that is ineligible is
+never run. A forecast never silently differs from the requested model: if the model used is
+not the one requested, ``fallback_used`` (degraded) is set and the chain says why.
+
+``slice_v0`` (the first slice): the primary is ``seasonal_naive``, else ``historical_mean``.
+The baseline role is the simpler reference, ``historical_mean`` else ``naive``, never the same
+model as the primary.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass, field, replace
+from enum import StrEnum
+from typing import Any
+
+from memreda.core.random import RandomSource
+from memreda.forecasting.domain.config import ModelConfig
+from memreda.forecasting.domain.flags import is_degraded
+from memreda.forecasting.domain.gates import GateResult, Outcome, ReasonCode
+from memreda.forecasting.domain.models.base import (
+    ForecastModel,
+    ForecastResult,
+    ModelFailure,
+    validate_result,
+)
+from memreda.forecasting.domain.quantiles import InvalidDistribution
+from memreda.forecasting.domain.series import SeriesProfile, SeriesView, TrainingSeries
+
+
+class Role(StrEnum):
+    PRIMARY = "primary"
+    BASELINE = "baseline"
+
+
+class AttemptStatus(StrEnum):
+    SELECTED = "selected"
+    INELIGIBLE = "ineligible"
+    FAILED = "failed"
+    SKIPPED = "skipped"  # not tried: same model as the primary
+
+
+@dataclass(frozen=True, slots=True)
+class Policy:
+    policy_id: str
+    version: str
+    primary_candidates: tuple[str, ...]
+    baseline_candidates: tuple[str, ...]
+    comparators: tuple[str, ...]  # models scored beside the primary in class A comparisons
+
+    def canonical(self) -> dict[str, Any]:
+        return {
+            "policy_id": self.policy_id,
+            "version": self.version,
+            "primary_candidates": list(self.primary_candidates),
+            "baseline_candidates": list(self.baseline_candidates),
+            "comparators": list(self.comparators),
+        }
+
+
+SLICE_V0 = Policy(
+    policy_id="slice_v0",
+    version="1",
+    primary_candidates=("seasonal_naive", "historical_mean"),
+    baseline_candidates=("historical_mean", "naive"),
+    comparators=("historical_mean", "naive"),
+)
+
+
+@dataclass(frozen=True, slots=True)
+class ChainEntry:
+    model_id: str
+    version: str
+    status: AttemptStatus
+    reasons: tuple[str, ...] = ()
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "model_id": self.model_id,
+            "version": self.version,
+            "status": self.status.value,
+            "reasons": list(self.reasons),
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class RoleResult:
+    role: Role
+    outcome: Outcome
+    reason_code: ReasonCode | None
+    reason_detail: dict[str, Any]
+    contributing: tuple[str, ...]
+    requested_model: str | None
+    model_id: str | None
+    model_version: str | None
+    chain: tuple[ChainEntry, ...]
+    flags: frozenset[str]
+    result: ForecastResult | None
+
+    @property
+    def degraded(self) -> bool:
+        return is_degraded(self.flags)
+
+    @property
+    def produced(self) -> bool:
+        return self.outcome is Outcome.PRODUCED
+
+
+@dataclass(frozen=True, slots=True)
+class SeriesForecast:
+    gate: GateResult
+    primary: RoleResult
+    baseline: RoleResult | None = field(default=None)
+
+
+def _not_produced(
+    role: Role,
+    reason: ReasonCode,
+    detail: dict[str, Any],
+    contributing: tuple[str, ...],
+    requested: str | None,
+    chain: tuple[ChainEntry, ...],
+    flags: frozenset[str],
+) -> RoleResult:
+    return RoleResult(
+        role,
+        Outcome.NOT_PRODUCED,
+        reason,
+        detail,
+        contributing,
+        requested,
+        None,
+        None,
+        chain,
+        flags,
+        None,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class _Context:
+    registry: Mapping[str, ForecastModel]
+    view: SeriesView
+    profile: SeriesProfile
+    horizon: int
+    cfg: ModelConfig
+    rng: RandomSource
+
+
+def _run_role(
+    role: Role, candidates: tuple[str, ...], exclude: frozenset[str], ctx: _Context
+) -> RoleResult:
+    profile = ctx.profile
+    usable = [m for m in candidates if m not in exclude]
+    requested = usable[0] if usable else None
+    chain: list[ChainEntry] = []
+    ineligible: dict[str, list[str]] = {}
+    failed: dict[str, str] = {}
+    base_flags = profile.flags | {"params_default_unvalidated"}
+
+    for model_id in candidates:
+        model = ctx.registry[model_id]
+        if model_id in exclude:
+            chain.append(
+                ChainEntry(
+                    model_id, model.version, AttemptStatus.SKIPPED, ("same_model_as_primary",)
+                )
+            )
+            continue
+        verdict = model.eligibility(ctx.view, profile, ctx.horizon, ctx.cfg)
+        if not verdict.eligible:
+            chain.append(
+                ChainEntry(model_id, model.version, AttemptStatus.INELIGIBLE, verdict.reasons)
+            )
+            ineligible[model_id] = list(verdict.reasons)
+            continue
+        outcome = run_model(
+            model, ctx.view, profile, ctx.horizon, ctx.cfg, ctx.rng.spawn(role.value, model_id)
+        )
+        if isinstance(outcome, ModelFailure):
+            code = f"{outcome.code}:{outcome.detail}" if outcome.detail else outcome.code
+            chain.append(ChainEntry(model_id, model.version, AttemptStatus.FAILED, (code,)))
+            failed[model_id] = code
+            continue
+        chain.append(ChainEntry(model_id, model.version, AttemptStatus.SELECTED))
+        flags = base_flags | outcome.flags
+        if model_id != requested:
+            flags = flags | {"fallback_used"}
+        return RoleResult(
+            role,
+            Outcome.PRODUCED,
+            None,
+            {},
+            (),
+            requested,
+            model_id,
+            model.version,
+            tuple(chain),
+            frozenset(flags),
+            outcome,
+        )
+
+    reason = ReasonCode.MODEL_FAILURE if failed else ReasonCode.MODEL_INELIGIBLE
+    detail: dict[str, Any] = {"ineligible": ineligible, "failed": failed}
+    return _not_produced(role, reason, detail, (), requested, tuple(chain), base_flags)
+
+
+def run_model(
+    model: ForecastModel,
+    view: SeriesView,
+    profile: SeriesProfile,
+    horizon: int,
+    cfg: ModelConfig,
+    rng: RandomSource,
+) -> ForecastResult | ModelFailure:
+    """Run one model with failure isolation: any exception or invalid result becomes a
+    typed ``ModelFailure`` (I-F13). Public so evaluation scores models exactly as generation runs
+    them. The exception class is returned, never its message."""
+    try:
+        result = model.forecast(view, profile, horizon, cfg, rng)
+        if isinstance(result, ModelFailure):
+            return result
+        validate_result(result, origin=view.origin, horizon=horizon, is_discrete=view.is_discrete)
+    except InvalidDistribution as exc:
+        return ModelFailure("invalid_result", exc.code)
+    except Exception as exc:
+        return ModelFailure("unexpected_error", type(exc).__name__)  # class only, never data
+    return result
+
+
+def reject_series(
+    policy: Policy, gate: GateResult, series_flags: frozenset[str] = frozenset()
+) -> SeriesForecast:
+    """A series that failed a data gate: unknown demand, no model runs (I-F11, I-F21).
+
+    Also the entry point for gate G0 (``unsupported_input``), where no series could be built.
+    """
+    if gate.reason is None:
+        raise ValueError("reject_series needs a gate result that failed")
+    primary = _not_produced(
+        Role.PRIMARY,
+        gate.reason,
+        dict(gate.detail),
+        gate.contributing,
+        policy.primary_candidates[0],
+        (),
+        series_flags | {"params_default_unvalidated"},
+    )
+    return SeriesForecast(gate, primary, None)
+
+
+def generate_for_series(
+    policy: Policy,
+    series: TrainingSeries,
+    profile: SeriesProfile,
+    gate: GateResult,
+    *,
+    horizon: int,
+    model_cfg: ModelConfig,
+    rng: RandomSource,
+    registry: Mapping[str, ForecastModel],
+) -> SeriesForecast:
+    """Run the gate result and the policy for one series. Total: always returns a result."""
+    if gate.reason is not None:
+        return reject_series(policy, gate, profile.flags)
+
+    ctx = _Context(registry, series.view(), profile, horizon, model_cfg, rng)
+    primary = _run_role(Role.PRIMARY, policy.primary_candidates, frozenset(), ctx)
+    if primary.model_id is None:
+        return SeriesForecast(gate, primary, None)
+    baseline = _run_role(
+        Role.BASELINE, policy.baseline_candidates, frozenset({primary.model_id}), ctx
+    )
+    if not baseline.produced:
+        primary = replace(primary, flags=primary.flags | {"baseline_unavailable"})
+    return SeriesForecast(gate, primary, baseline)

@@ -67,3 +67,10 @@ before they are treated as requirements:
 - Do not cite performance, accuracy, or business-impact numbers that have not
   been measured on identified data with a reproducible procedure.
 - Synthetic test data must be labelled as synthetic everywhere it appears.
+- A forecast accuracy or calibration statement must cite a stored backtest or live-score
+  id on identified data. Backtest results state that they are optimistic with respect
+  to data completeness (ADR 0008) and must name their evidence class (A, B, or C).
+  Only class C (forward) scores support a claim about production accuracy. Claims about
+  cold-start products, promotions, holidays, or business impact cannot be made from
+  ORACLE evaluations. Until a policy version has evidence, every forecast it produces
+  carries the flag `params_default_unvalidated`.

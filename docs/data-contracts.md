@@ -106,6 +106,7 @@ One entry per requested `(product, business_date)`:
 | `observation_count`, `batch_ids` | contributing observations |
 | `inventory_snapshots`, `zero_on_hand_snapshots` | stock evidence that business date |
 | `censoring` | `possibly_censored`, `no_stockout_observed`, `no_inventory_evidence` |
+| `coverage_batch_id` | Set only for `observed_zero` that comes from a coverage claim: the batch that made the claim. `null` for sales days, explicit zero rows and `missing` |
 
 Only batches committed at or before `as_of` and not retracted at or before
 `as_of` contribute.

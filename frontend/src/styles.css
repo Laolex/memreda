@@ -139,3 +139,39 @@ table.source-row { width: auto; }
 pre { background: #f1f3f6; padding: 0.6rem; border-radius: 4px; overflow-x: auto; }
 @media (max-width: 800px) { .split { grid-template-columns: 1fr; } .topbar-right { margin-left: 0; } }
 .legend-flag { color: var(--warn); font-style: normal; font-weight: 700; }
+
+/* ---------------------------------------------------------------- forecast explorer */
+.badges { display: inline-flex; gap: 0.3rem; align-items: center; }
+.product-pick { max-height: 16rem; overflow-y: auto; border: 1px solid var(--line); border-radius: 6px; padding: 0.5rem; }
+.forecast-figure { margin: 0; }
+.forecast-chart { width: 100%; height: auto; background: #fff; }
+.forecast-chart .grid { stroke: #edf0f4; }
+.forecast-chart .tick { font-size: 11px; fill: var(--muted); }
+.forecast-chart .origin-line { stroke: #8a94a1; stroke-dasharray: 3 3; }
+.forecast-chart .band { fill: var(--accent); stroke: none; }
+.forecast-chart .band-98 { opacity: 0.10; }
+.forecast-chart .band-98.band-extrapolated { opacity: 0.06; }
+.forecast-chart .band-90 { opacity: 0.14; }
+.forecast-chart .band-80 { opacity: 0.18; }
+.forecast-chart .band-50 { opacity: 0.26; }
+.forecast-chart .median { fill: none; stroke: var(--accent); stroke-width: 2; }
+.forecast-chart .baseline-median { fill: none; stroke: #6b7280; stroke-width: 1.5; stroke-dasharray: 5 4; }
+.forecast-chart .history-line { fill: none; stroke: var(--observed); stroke-width: 1.5; }
+.forecast-chart .pt-sold { fill: var(--observed); }
+.forecast-chart .pt-zero { fill: #fff; stroke: var(--observed); stroke-width: 1.5; }
+.forecast-chart .pt-zero-claimed { fill: #fff; stroke: var(--zero); stroke-width: 1.5; }
+.forecast-chart .mark { font-size: 11px; font-weight: 700; }
+.forecast-chart .mark-missing { fill: var(--missing); }
+.forecast-chart .mark-censored { fill: var(--warn); }
+.forecast-chart .mark-pre_exposure { fill: var(--muted); }
+.chart-legend { display: flex; flex-wrap: wrap; gap: 0.4rem 1rem; list-style: none; padding: 0; margin: 0.4rem 0 0; font-size: 0.82rem; color: var(--muted); }
+.lg { display: inline-block; width: 0.8rem; height: 0.8rem; margin-right: 0.25rem; vertical-align: -0.1rem; }
+.lg-sold { background: var(--observed); border-radius: 50%; }
+.lg-zero { border: 2px solid var(--observed); border-radius: 50%; }
+.lg-zero-claimed { border: 2px solid var(--zero); }
+.lg-bands { background: linear-gradient(90deg, rgba(31,95,191,0.10), rgba(31,95,191,0.35)); }
+.lg-median { border-top: 2px solid var(--accent); height: 0; width: 1rem; }
+.lg-baseline { border-top: 2px dashed #6b7280; height: 0; width: 1rem; }
+.forecast-table caption { text-align: left; color: var(--muted); font-size: 0.85rem; padding-bottom: 0.3rem; }
+.flags li { font-size: 0.9rem; }
+.field-with-hint { display: grid; gap: 0.25rem; max-width: 22rem; font-size: 0.9rem; }

@@ -24,7 +24,7 @@ Reasons for this choice:
 | Backend | Python 3.12, FastAPI, Pydantic v2 |
 | Persistence | PostgreSQL 16, SQLAlchemy 2.x Core (no ORM identity map in domain code), Alembic migrations, psycopg 3 |
 | Quant | NumPy, pandas, SciPy |
-| Forecasting | StatsForecast or statsmodels; the choice follows an evaluation spec |
+| Forecasting | NumPy and SciPy with in-repo pure models (ADR 0007). No pandas, statsmodels, or StatsForecast in v1; ETS is gated on backtest evidence |
 | Optimization | Google OR-Tools |
 | Frontend | React, TypeScript (strict), Vite |
 | Testing | pytest, Hypothesis, Vitest, Playwright |
@@ -60,8 +60,8 @@ Reasons for this choice:
 | `core` | Shared kernel: IDs, `Clock`, `Quantity`, `Money`, error types, tenancy context | Contain business rules of any module |
 | `catalog` | Stores, products, SKU aliases, units of measure, suppliers, supplier-product terms | Hold observations |
 | `ingestion` | Source files, import batches, mapping profiles, raw rows, row issues, canonical observations (sales, inventory snapshots) | Estimate, impute, or forecast anything |
-| `forecasting` | Forecast runs, model configs, forecast distributions | Read data beyond its `as_of` cutoff; write observations |
-| `evaluation` | Backtests, metrics, calibration diagnostics | Train on data after a forecast origin |
+| `forecasting` | Forecast runs, model configs, forecast distributions, pure models | Read data beyond its `as_of` cutoff; write observations; import `ingestion` or `catalog` (the application layer adapts data into a `TrainingSeries`, ADR 0006) |
+| `evaluation` | Backtests, metrics, calibration diagnostics, live scores of stored forecasts | Train on data after a forecast origin; write to `forecasting` tables; import `ingestion` or `catalog` |
 | `simulation` | Inventory simulation runs and outcome distributions | Mutate forecasts or observations |
 | `optimization` | Replenishment problems, constraint sets, solutions | Approve or execute orders |
 | `recommendation` | Recommendations, explanations, approval workflow | Approve without a human actor |
@@ -178,3 +178,15 @@ memreda/
 
 `frontend/` is a React/TypeScript static app that talks only to `/api/v1`.
 API types are generated from the backend OpenAPI document. See ADR 0005.
+
+## Forecasting (ORACLE) placement (task 05 spec)
+
+Spec: `.kiro/specs/oracle-forecasting/`. Decisions: ADR 0006 (generation boundary,
+persistence, evaluation ownership), ADR 0007 (models and dependencies), ADR 0008
+(censoring and backtest knowledge time). The repository keeps routers in
+`memreda/web` and use cases in `memreda/application`; ORACLE follows that, not the
+per-module `http/` and `services/` folders in the target layout above.
+
+Revision 2: the first deliverable is a stateless preview (`POST /forecast-previews`)
+without database tables. numpy and scipy arrive with the probabilistic models, not
+with the first slice. Persistence follows (ADR 0006 addendum).

@@ -25,6 +25,8 @@ import type {
   ProductTerms,
   Profile,
   ProfileFull,
+  Preview,
+  PreviewRequest,
   RawRow,
   Store,
   UnresolvedReference,
@@ -337,3 +339,11 @@ export const useAddAlias = () => {
     onSuccess: invalidate,
   });
 };
+
+/** A forecast preview is a computation, not a stored record: it runs when the user asks for it
+ * and nothing is cached server-side. It reads data but writes nothing, so it does not
+ * invalidate other queries. */
+export const useForecastPreview = () =>
+  useMutation({
+    mutationFn: (input: PreviewRequest) => api.post<Preview>(`${V1}/forecast-previews`, input),
+  });

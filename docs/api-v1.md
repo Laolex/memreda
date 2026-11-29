@@ -66,6 +66,35 @@ OpenAPI schema (`frontend/src/api/schema.d.ts` is generated from it).
 | `GET /ingestion/unresolved-references` | Source values not yet resolved to a product (for alias resolution) |
 | `GET /data-quality` | Coverage per store and product over a window (at most 366 days, 500 products) and `as_of`: observed, observed-zero and missing days, rejected and duplicate counts, potentially censored days, warnings. Missing days are reported as `missing`, never as zero |
 
+## Forecast preview (ORACLE task 6, ADR 0006 addendum)
+
+| Method and path | Body | Success | Errors |
+|---|---|---|---|
+| `POST /forecast-previews` | `{store_id, product_ids (1..20, distinct), origin_date, horizon_days? (1..28, default 14), as_of?, seed? (0..2^63-1), policy? ("slice_v0"), compare?: {origins (0..8, default 4), spacing_days (1..28, default 7)}, history_days? (1..366, default 120)}` | 200 preview | 404 `store_not_found` / `product_not_found`; 422 `invalid_horizon`, `invalid_product_list`, `duplicate_product`, `invalid_comparison`, `preview_comparison_too_large` (products x origins > 80), `preview_range_too_long`, `invalid_seed`, `invalid_history_days`, `origin_not_completed` (origin must be before the store-local current date), `as_of_in_future`, `invalid_as_of`; 409 retryable `transaction_conflict` |
+
+Reads need any role (a preview writes nothing). Response:
+
+- `persisted: false`, `value_kind: "estimated"`, `data_origin` (`live` | `demonstration`),
+  `status` (`completed` | `completed_with_failures`), `as_of` (the knowledge time used),
+  `quantile_grid` (`q9-v1`), `config_sha256`, `content_sha256`, `run_metadata` (code version,
+  lock hash, platform; `unknown` values are flagged), `counts`.
+- `series`: exactly one entry per requested product, in request order. Each has `outcome`
+  (`produced` | `not_produced`), `reason_code` and `reason_text` when not produced
+  (`unsupported_input`, `cold_start`, `stale_history`, `censored_history`,
+  `insufficient_history`, `no_demand_observed`, `model_ineligible`, `model_failure`),
+  `data_summary`, `history` (each date with `state`; masked days have
+  `quantity_base_qty: null`, never `"0"`), `primary` and `baseline` (model, fallback chain,
+  flags with severity and text, `forecast` per target date with nine quantiles, median and
+  mean as decimal strings, `output_sha256`), and `provenance` (`input_sha256`,
+  `input_batch_ids` including coverage-claim batches, `series_seed`, exposure).
+  A product that is not produced is **unknown demand**, not zero demand.
+- `comparison` (when `compare.origins > 0`): a class A rolling-origin report
+  (`evidence_class: "A_statistical_rolling_origin"`, `optimistic: true`, notice `L-E1`),
+  per-model metrics by stratum, and model-versus-baseline comparisons. Groups under 200
+  targets are `withheld`. Only the pooled comparison has a bootstrap interval; other slices
+  carry `interval_not_computed`. This is not an estimate of production accuracy.
+- The same request with the same `as_of` returns the same `content_sha256`.
+
 ## Decisions (ADR 0001, unchanged)
 
 `POST /recommendations/{id}/decisions` with `Idempotency-Key`.

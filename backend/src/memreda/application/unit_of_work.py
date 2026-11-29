@@ -56,6 +56,15 @@ class WorkspacePorts:
 
 
 @dataclass(frozen=True, slots=True)
+class ForecastingPorts:
+    """Read-only ports for forecast previews: tenant context, catalog, and observations."""
+
+    tenants: TenantRepository
+    catalog: CatalogRepository
+    ingestion: IngestionRepository
+
+
+@dataclass(frozen=True, slots=True)
 class IngestionPorts:
     """Ingestion use cases read the catalog through its public API and write
     ingestion data, all in one transaction. The object store is outside the

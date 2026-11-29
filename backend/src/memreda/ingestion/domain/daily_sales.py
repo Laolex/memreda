@@ -67,6 +67,9 @@ class DailySalesEntry:
     inventory_snapshots: int
     zero_on_hand_snapshots: int
     censoring: CensoringFlag
+    # Set only for OBSERVED_ZERO produced by a coverage claim: the batch that made the claim.
+    # An explicit zero row has batch_ids instead. Provenance for forecasting (ADR 0006).
+    coverage_batch_id: UUID | None = None
 
 
 def date_range(start: date, end: date) -> Iterator[date]:
@@ -84,10 +87,12 @@ def fold_daily_sales(
     aggregates: Iterable[SalesAggregate],
     coverage: Iterable[tuple[date, date]],
     inventory: Iterable[InventoryEvidence],
+    coverage_batches: Iterable[tuple[date, date, UUID]] = (),
 ) -> list[DailySalesEntry]:
     sales = {(a.product_id, a.business_date): a for a in aggregates}
     stock = {(i.product_id, i.business_date): i for i in inventory}
     ranges = list(coverage)
+    claims = sorted(coverage_batches, key=lambda c: (c[0], c[1], str(c[2])))
     entries: list[DailySalesEntry] = []
     for product_id in product_ids:
         for day in date_range(start, end):
@@ -118,6 +123,7 @@ def fold_daily_sales(
                     )
                 )
             elif any(s <= day <= e for s, e in ranges):
+                claimed_by = next((b for s, e, b in claims if s <= day <= e), None)
                 entries.append(
                     DailySalesEntry(
                         product_id,
@@ -130,6 +136,7 @@ def fold_daily_sales(
                         snapshots,
                         zeros,
                         censoring,
+                        claimed_by,
                     )
                 )
             else:

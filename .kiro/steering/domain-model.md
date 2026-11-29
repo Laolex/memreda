@@ -99,16 +99,49 @@ For a given (store, product, business_date):
 **Demand** is never observed directly. Sales are an observation of demand,
 possibly censored.
 
-## Forecasting and evaluation (future specs)
+## Forecasting and evaluation (spec: `oracle-forecasting`)
 
-- **ForecastRun**: a model config, an `as_of` knowledge cutoff, a forecast
-  origin, a horizon, a seed, and reproducibility metadata.
-- **ForecastDistribution**: for each (store, product, target_date), a
-  predictive distribution stored as a set of quantiles (minimum 0.05, 0.25,
-  0.5, 0.75, 0.95) and optionally samples. Point forecasts are derived from it,
-  never stored alone.
-- **Backtest**: a set of rolling-origin ForecastRuns plus the metrics computed
-  against later-observed actuals.
+- **ForecastRun**: one request for one store and a set of products: `origin_date`,
+  `horizon_days`, `as_of` (knowledge cutoff), policy and config hash, seed, and
+  reproducibility metadata. Immutable.
+- **ForecastSeries** (the *forecast*, identified by `forecast_id`): the result for one
+  (store, product, role) in a run. `role` is `primary` or `baseline`. `outcome` is
+  `produced` or `not_produced` with a reason code. Carries model id and version,
+  fitted parameters, fallback chain, series class, data summary, quality flags, input
+  hash, and output hash.
+- **TrainingSeries**: the calendar-indexed daily series for one (store, product) up to the
+  origin. Every date is present with a state; masked days hold no number.
+- **Day state**: `usable_positive`, `usable_zero`, `masked_missing`, `masked_censored`,
+  `masked_pre_exposure`.
+- **Usable day**: `observed` or `observed_zero`, not `possibly_censored`, not before
+  `exposure_start`.
+- **Exposure start**: earliest date with evidence a product was sellable (first positive
+  sale or positive on-hand snapshot). An upper bound on the introduction date. SKU age
+  itself is not known and is never inferred.
+- **Outcome and reason code**: `produced`, or `not_produced` with one of
+  `unsupported_input`, `cold_start`, `stale_history`, `censored_history`,
+  `insufficient_history`, `no_demand_observed`, `model_ineligible`, `model_failure`.
+  Unknown demand, never zero.
+- **Evidence class**: `A_statistical_rolling_origin`, `B_knowledge_time_replay`,
+  `C_prospective`.
+- **ForecastPreview**: a computed, unstored forecast with a `content_sha256`.
+- **ForecastDistribution**: for each (series, `target_date`), quantiles on the grid
+  `q9-v1` (0.01, 0.05, 0.10, 0.25, 0.50, 0.75, 0.90, 0.95, 0.99), the mean, and a
+  distribution spec. A point forecast is derived (median or mean), never stored alone.
+  `value_kind` is always `estimated`.
+- **ForecastWindow**: the distribution of cumulative demand over `[origin+1, origin+k]`,
+  from cumulative samples of the model's joint predictive. Baselines have none.
+- **Backtest**: rolling-origin forecasts at one `K_eval` plus metrics. Pseudo-out-of-
+  sample in knowledge time (ADR 0008).
+- **LiveScore**: an append-only score of a stored forecast against actuals known at a
+  `scored_as_of`.
+- **Series class**: `smooth`, `erratic`, `intermittent`, `lumpy`, `no_demand_observed`
+  (usable days, none with sales), `unclassified` (no usable day at all).
+- **Stratum** of a target day: `uncensored_confirmed`, `uncensored_unverified`,
+  `censored`, `missing`.
+
+Naming: `origin_date`, `target_date`, `horizon_step`, `*_base_qty`, `as_of`,
+`generated_at`. A sales observation is never called demand. A forecast is.
 
 ## Simulation and optimization (future specs)
 

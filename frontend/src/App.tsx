@@ -7,6 +7,7 @@ import { useToken } from "./auth/session";
 import { Shell } from "./components/Shell";
 import { CatalogPage } from "./pages/Catalog";
 import { CommandCenter } from "./pages/CommandCenter";
+import { ForecastPage } from "./pages/Forecast";
 import { HistoryPage } from "./pages/History";
 import { ImportPage } from "./pages/Import";
 import { QualityPage } from "./pages/Quality";
@@ -34,6 +35,7 @@ function Authenticated() {
           <Route path="quality" element={<QualityPage />} />
           <Route path="history" element={<HistoryPage />} />
           <Route path="history/:batchId" element={<HistoryPage />} />
+          <Route path="forecast" element={<ForecastPage />} />
           <Route path="*" element={<p className="page">Page not found.</p>} />
         </Route>
       </Routes>

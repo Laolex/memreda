@@ -313,6 +313,7 @@ class DailySalesOut(BaseModel):
     inventory_snapshots: int
     zero_on_hand_snapshots: int
     censoring: str
+    coverage_batch_id: UUID | None = None
 
 
 class DailySalesPage(BaseModel):
@@ -529,6 +530,7 @@ def daily_sales(
                 inventory_snapshots=e.inventory_snapshots,
                 zero_on_hand_snapshots=e.zero_on_hand_snapshots,
                 censoring=e.censoring.value,
+                coverage_batch_id=e.coverage_batch_id,
             )
             for e in result.entries
         ],

@@ -103,8 +103,9 @@ def test_importing_another_modules_internals_is_rejected(src_copy: Path) -> None
 
 
 def test_importing_another_modules_public_api_is_allowed(src_copy: Path) -> None:
+    # Not forecasting: ADR 0006 forbids it from importing ingestion at all.
     _write(src_copy, "memreda/ingestion/api.py", "")
-    _write(src_copy, "memreda/forecasting/reader.py", "import memreda.ingestion.api\n")
+    _write(src_copy, "memreda/simulation/reader.py", "import memreda.ingestion.api\n")
     result = _lint_imports(src_copy)
     assert result.returncode == 0, result.stdout + result.stderr
 
@@ -202,4 +203,59 @@ def test_application_may_not_reach_module_internals(src_copy: Path) -> None:
     _write(
         src_copy, "memreda/application/leak.py", "import memreda.ledger.persistence.repository\n"
     )
+    assert _lint_imports(src_copy).returncode != 0
+
+
+# ---------------------------------------------------------------- ADR 0006 (task 05 spec)
+@pytest.mark.parametrize(
+    "imported",
+    ["memreda.ingestion", "memreda.ingestion.api", "memreda.catalog", "memreda.catalog.api"],
+)
+def test_forecasting_may_not_import_ingestion_or_catalog_even_through_their_apis(
+    src_copy: Path, imported: str
+) -> None:
+    _write(src_copy, "memreda/forecasting/domain/leak.py", f"import {imported}\n")
+    result = _lint_imports(src_copy)
+    assert result.returncode != 0, f"forecasting import of {imported} was not caught"
+    assert "Forecasting never imports ingestion or catalog" in result.stdout
+
+
+def test_forecasting_may_import_the_pure_kernel(src_copy: Path) -> None:
+    _write(
+        src_copy,
+        "memreda/forecasting/domain/ok.py",
+        "import memreda.core.decimal\nimport memreda.core.random\nimport memreda.core.canonical\n",
+    )
+    result = _lint_imports(src_copy)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+@pytest.mark.parametrize(
+    "imported",
+    ["memreda.ingestion", "memreda.ingestion.api", "memreda.catalog", "memreda.catalog.api"],
+)
+def test_evaluation_may_not_import_ingestion_or_catalog(src_copy: Path, imported: str) -> None:
+    _write(src_copy, "memreda/evaluation/domain/leak.py", f"import {imported}\n")
+    result = _lint_imports(src_copy)
+    assert result.returncode != 0, f"evaluation import of {imported} was not caught"
+    assert "Evaluation never imports ingestion or catalog" in result.stdout
+
+
+def test_evaluation_may_use_forecasting_through_its_public_api_only(src_copy: Path) -> None:
+    _write(src_copy, "memreda/forecasting/api.py", "")
+    _write(src_copy, "memreda/evaluation/domain/ok.py", "import memreda.forecasting.api\n")
+    ok = _lint_imports(src_copy)
+    assert ok.returncode == 0, ok.stdout + ok.stderr
+    _write(src_copy, "memreda/forecasting/domain/__init__.py", "")
+    _write(src_copy, "memreda/forecasting/domain/series.py", "")
+    _write(
+        src_copy, "memreda/evaluation/domain/bad.py", "import memreda.forecasting.domain.series\n"
+    )
+    bad = _lint_imports(src_copy)
+    assert bad.returncode != 0
+    assert "memreda.evaluation.domain.bad -> memreda.forecasting.domain.series" in bad.stdout
+
+
+def test_forecasting_may_not_import_evaluation(src_copy: Path) -> None:
+    _write(src_copy, "memreda/forecasting/leak.py", "import memreda.evaluation\n")
     assert _lint_imports(src_copy).returncode != 0

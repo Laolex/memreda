@@ -1,0 +1,143 @@
+"""Input hash ``fcast-input-v1`` (design 7.2, I-F14).
+
+SHA-256 over canonical JSON lines, one per date of the window in calendar order. Masked days
+are present, as masked, so replacing a missing day by an observed zero changes the hash
+(I-F7). The quantity of a masked day is never hashed: it is not used by any model.
+Changing this encoding invalidates stored hashes and needs a new format version
+(``fcast-input-v2``), as for ingestion's ``result_sha256``.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from datetime import date
+from uuid import UUID
+
+from memreda.core.canonical import canonical_json, sha256_hex, sha256_lines
+from memreda.core.decimal import decimal_str
+from memreda.forecasting.domain.config import QUANTILE_GRID_ID, ForecastConfig, ModelConfig
+from memreda.forecasting.domain.models.base import ForecastResult
+from memreda.forecasting.domain.policy import Policy
+from memreda.forecasting.domain.quantiles import fraction_to_decimal6
+from memreda.forecasting.domain.series import DayState, TrainingSeries
+
+INPUT_FORMAT = "fcast-input-v1"
+
+_STATE_CODE = {
+    DayState.USABLE_POSITIVE: "usable",
+    DayState.USABLE_ZERO: "usable",
+    DayState.MASKED_MISSING: "missing",
+    DayState.MASKED_CENSORED: "censored",
+    DayState.MASKED_PRE_EXPOSURE: "pre_exposure",
+}
+
+
+def input_sha256(
+    series: TrainingSeries, *, store_id: UUID, product_id: UUID, horizon_days: int
+) -> str:
+    exposure = series.exposure
+    header: list[object] = [
+        "hdr",
+        INPUT_FORMAT,
+        str(store_id),
+        str(product_id),
+        series.base_unit,
+        series.origin.isoformat(),
+        horizon_days,
+        None if exposure.start is None else _iso(exposure.start),
+        exposure.basis.value,
+        exposure.policy.value,
+    ]
+    lines: list[object] = [header]
+    for day in series.days:
+        quantity = None if day.value is None else decimal_str(day.value)
+        lines.append(
+            ["d", day.date.isoformat(), _STATE_CODE[day.state], quantity, day.censoring.value]
+        )
+    return sha256_lines(lines)
+
+
+def _iso(value: date) -> str:
+    return value.isoformat()
+
+
+# ---------------------------------------------------------------- output, config, content
+OUTPUT_FORMAT = "fcast-output-v1"
+CONTENT_FORMAT = "fcast-content-v1"
+
+
+def output_sha256(result: ForecastResult, *, model_id: str, model_version: str) -> str:
+    """SHA-256 of one model's forecast: quantiles and mean as exact text, plus each day's spec.
+
+    Windows are not part of the baselines (design 5.4). When windows exist this format gains a
+    successor (``fcast-output-v2``); changing this encoding invalidates stored hashes.
+    """
+    lines: list[object] = [["hdr", OUTPUT_FORMAT, model_id, model_version, QUANTILE_GRID_ID]]
+    for day in result.days:
+        mean = decimal_str(fraction_to_decimal6(day.distribution.mean_exact()))
+        lines.append(
+            [
+                "p",
+                day.target_date.isoformat(),
+                day.horizon_step,
+                [decimal_str(q) for q in day.quantiles()],
+                mean,
+                day.spec(),
+            ]
+        )
+    return sha256_lines(lines)
+
+
+def config_sha256(
+    *,
+    forecast_config: ForecastConfig,
+    model_config: ModelConfig,
+    policy: Policy,
+    horizon_days: int,
+) -> str:
+    """Hash of every default and rule that shapes a forecast. Changing any changes the hash."""
+    return sha256_hex(
+        canonical_json(
+            {
+                "forecast": forecast_config.canonical(),
+                "model": model_config.canonical(),
+                "policy": policy.canonical(),
+                "horizon_days": horizon_days,
+                "quantile_grid": QUANTILE_GRID_ID,
+            }
+        )
+    )
+
+
+def content_sha256(
+    *,
+    store_id: UUID,
+    origin: date,
+    horizon_days: int,
+    as_of_utc_iso: str,
+    seed: int,
+    config_hash: str,
+    series: Sequence[tuple[UUID, str, str | None, str | None, str | None, str | None]],
+) -> str:
+    """Identity of a forecast request's *content*.
+
+    ``series`` is ``(product_id, outcome, reason_code, input_hash, primary_output_hash,
+    baseline_output_hash)`` in the requested order. Nothing time-varying (no generation
+    instant) and no evaluation result is included, so a preview and a later persisted run of
+    the same request carry the same value (I-F22).
+    """
+    lines: list[object] = [
+        [
+            "hdr",
+            CONTENT_FORMAT,
+            str(store_id),
+            origin.isoformat(),
+            horizon_days,
+            as_of_utc_iso,
+            seed,
+            config_hash,
+        ]
+    ]
+    for product_id, outcome, reason, input_hash, primary, baseline in series:
+        lines.append(["s", str(product_id), outcome, reason, input_hash, primary, baseline])
+    return sha256_lines(lines)

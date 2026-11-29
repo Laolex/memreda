@@ -27,6 +27,14 @@ export type DailySalesEntry = S["DailySalesOut"];
 export type DataQuality = S["DataQualityOut"];
 export type ProductQuality = S["ProductQualityOut"];
 export type UnresolvedReference = S["UnresolvedReferenceOut"];
+export type PreviewRequest = S["PreviewIn"];
+export type Preview = S["PreviewOut"];
+export type PreviewSeries = S["SeriesOut"];
+export type PreviewRole = S["RoleOut"];
+export type PreviewDay = S["DayForecastOut"];
+export type PreviewHistoryDay = S["HistoryDayOut"];
+export type PreviewFlag = S["FlagOut"];
+export type PreviewChainEntry = S["ChainEntryOut"];
 
 export type DatasetKind = "sales_daily" | "sales_lines" | "inventory_snapshot";
 export const DATASET_KINDS: readonly { kind: DatasetKind; label: string; help: string }[] = [

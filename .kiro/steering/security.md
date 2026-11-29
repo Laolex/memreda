@@ -94,3 +94,13 @@
 The web app signs in by pasting a development token, accepted only when
 `MEMREDA_ENV` is dev or test. The token is kept in `sessionStorage`. This is
 not a production mechanism; no identity provider is chosen.
+
+## Forecasting and evaluation (task 05 spec)
+
+- Tables in `forecasting` and `evaluation` carry `tenant_id` with RLS. The application
+  role has INSERT and SELECT only (forecast rows are immutable, I-F6).
+- Creating runs, backtests, and scores needs `analyst` or `admin`. Service accounts may
+  create runs; they still cannot approve anything.
+- Request models use `extra="forbid"`. Logs hold ids, counts, and hashes, not
+  per-series quantities.
+- No outbound network call from these modules. Forecast data is advisory input only.
