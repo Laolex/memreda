@@ -561,6 +561,48 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/backtests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Backtest
+         * @description Backtest the forecast policy for up to 50 products of one store. Nothing is stored.
+         */
+        post: operations["create_backtest_api_v1_backtests_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/backtests/exposure-policy-comparison": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Compare Exposure Policies
+         * @description Run the same backtest with pre-exposure days masked and kept (decision D-F2).
+         *
+         *     Both policies are run, so ``pre_exposure_policy`` must not be set.
+         */
+        post: operations["compare_exposure_policies_api_v1_backtests_exposure_policy_comparison_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -602,6 +644,120 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+        };
+        /** BacktestIn */
+        BacktestIn: {
+            /**
+             * Store Id
+             * Format: uuid
+             */
+            store_id: string;
+            /** Product Ids */
+            product_ids: string[];
+            /**
+             * Evidence Class
+             * @default A
+             * @enum {string}
+             */
+            evidence_class: "A" | "B";
+            /**
+             * Horizon Days
+             * @default 14
+             */
+            horizon_days: number;
+            /**
+             * N Origins
+             * @default 8
+             */
+            n_origins: number;
+            /**
+             * Spacing Days
+             * @default 7
+             */
+            spacing_days: number;
+            /** Last Origin */
+            last_origin?: string | null;
+            /** As Of */
+            as_of?: string | null;
+            /**
+             * Seed
+             * @default 0
+             */
+            seed: number;
+            /** Pre Exposure Policy */
+            pre_exposure_policy?: ("mask" | "keep") | null;
+            /**
+             * Origin Lag Hours
+             * @default 6
+             */
+            origin_lag_hours: number;
+            /**
+             * Maturity Days
+             * @default 7
+             */
+            maturity_days: number;
+            /**
+             * Min Known Fraction
+             * @default 0.8
+             */
+            min_known_fraction: number | string;
+        };
+        /**
+         * BacktestOut
+         * @description The report. ``optimistic`` and ``notice`` say what kind of evidence it is.
+         */
+        BacktestOut: {
+            /**
+             * Persisted
+             * @default false
+             * @constant
+             */
+            persisted: false;
+            /**
+             * Value Kind
+             * @default estimated
+             * @constant
+             */
+            value_kind: "estimated";
+            /** Evidence Class */
+            evidence_class: string;
+            /** Optimistic */
+            optimistic: boolean;
+            /** Notice */
+            notice: {
+                [key: string]: string;
+            };
+            /** Data Origin */
+            data_origin: string;
+            /**
+             * As Of
+             * Format: date-time
+             */
+            as_of: string;
+            /** Origins */
+            origins: string[];
+            /** Pre Exposure Policy */
+            pre_exposure_policy: string;
+            /** Config Sha256 */
+            config_sha256: string;
+            /** Metrics */
+            metrics: {
+                [key: string]: unknown;
+            };
+            /** Comparisons */
+            comparisons: {
+                [key: string]: unknown;
+            };
+            /** Origins Excluded */
+            origins_excluded: {
+                [key: string]: number;
+            };
+            /** Origin Knowledge */
+            origin_knowledge: {
+                [key: string]: unknown;
+            }[];
+        } & {
+            [key: string]: unknown;
         };
         /** BatchDetailOut */
         BatchDetailOut: {
@@ -1264,6 +1420,27 @@ export interface components {
              */
             server_time: string;
             ingestion_limits: components["schemas"]["LimitsOut"];
+        };
+        /** PolicyComparisonOut */
+        PolicyComparisonOut: {
+            /**
+             * Persisted
+             * @default false
+             * @constant
+             */
+            persisted: false;
+            /** Question */
+            question: string;
+            /** Evidence Class */
+            evidence_class: string;
+            /** Data Origin */
+            data_origin: string;
+            /** Keep Vs Mask */
+            keep_vs_mask: {
+                [key: string]: unknown;
+            };
+            mask: components["schemas"]["BacktestOut"];
+            keep: components["schemas"]["BacktestOut"];
         };
         /** PolicyOut */
         PolicyOut: {
@@ -3170,6 +3347,72 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PreviewOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_backtest_api_v1_backtests_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BacktestIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BacktestOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    compare_exposure_policies_api_v1_backtests_exposure_policy_comparison_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BacktestIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PolicyComparisonOut"];
                 };
             };
             /** @description Validation Error */

@@ -47,5 +47,21 @@ class EvidenceHeader:
         }
 
 
+# L-E2: class B is only as good as the record times it replays.
+NOTICE_L_E2 = EvidenceNotice(
+    code="L-E2",
+    text=(
+        "Knowledge-time replay: each origin used only the data recorded by the morning after it, "
+        "and was scored on the data recorded by a week after its last target day. This is valid "
+        "only if record times reflect when the data actually arrived. Origins whose history was "
+        "mostly recorded later were left out and are counted."
+    ),
+)
+
+
+def class_b_header() -> EvidenceHeader:
+    return EvidenceHeader(EvidenceClass.B_KNOWLEDGE_TIME_REPLAY, False, NOTICE_L_E2)
+
+
 def class_a_header() -> EvidenceHeader:
     return EvidenceHeader(EvidenceClass.A_STATISTICAL_ROLLING_ORIGIN, True, NOTICE_L_E1)

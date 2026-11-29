@@ -29,10 +29,18 @@ Implemented and tested:
   history (missing days as gaps, stockout days left out), forecast bands, reasons for products
   that cannot be forecast, and provenance hashes. The demo seed includes a 180-day synthetic
   forecasting store. Every forecast carries `params_default_unvalidated`: no accuracy claim is
-  made, and none can be until there is identified data.
+  made, and none can be until there is identified data. Exposure (when a product was first
+  on sale) is taken from all committed history.
+- Backtests (API only, nothing stored): `POST /api/v1/backtests` scores the baseline policy
+  over up to 26 past origins, either class A (optimistic about knowledge time) or class B
+  (each origin replayed with the data recorded by then; refused when the history was loaded
+  at once). `POST /api/v1/backtests/exposure-policy-comparison` runs masking and keeping
+  pre-exposure zeros side by side. Reports include calibration verdicts and per-slice
+  metrics; they are evidence, not accuracy claims.
 
-Not implemented: stored forecasts, the probabilistic models (`negbin`, `tsb_empirical`),
-cumulative multi-day windows, knowledge-time (class B) and prospective (class C) evaluation,
+Not implemented: stored forecasts and backtests, the probabilistic models (`negbin`,
+`tsb_empirical`), cumulative multi-day windows, prospective (class C) evaluation, a UI for
+backtests,
 simulation, optimization, recommendation generation, and catalog editing in the UI beyond
 stores, aliases and mapping profiles. Contracts:
 `docs/api-v1.md`, `docs/data-contracts.md`.

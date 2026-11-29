@@ -207,3 +207,61 @@ def test_intervals_can_be_limited_to_some_slices_without_changing_any_point_esti
         for by_slice in full.comparisons.values()
         for c in by_slice.values()
     )
+
+
+def test_each_model_is_reported_by_series_class_and_horizon_bucket() -> None:
+    r = report(min_points=1)
+    for model in MODELS:
+        slices = r.metrics_by_slice[model]
+        assert {"horizon:1-3", "horizon:4-7", "horizon:8-14", "horizon:15-28"} <= set(slices)
+        assert any(name.startswith("class:") for name in slices)
+        # the horizon buckets partition the model's headline targets
+        headline = r.per_model[model].counts.headline
+        total = 0
+        for name in ("horizon:1-3", "horizon:4-7", "horizon:8-14", "horizon:15-28"):
+            block = slices[name]
+            total += block.n_targets
+        assert total == headline
+    assert "metrics_by_slice" in r.as_dict()
+    assert report(detail=False).metrics_by_slice == {}
+
+
+def test_sparse_classes_report_wape_pooled_only() -> None:
+    """R16.3: WAPE of a rarely selling class is dominated by a few days; it stays in the pooled
+    number but is not shown per class."""
+    rare: list[Any] = [0, 0, 0, 5, 0, 0, 0, 0, 7, 0] * 14
+    result = evaluate_series(
+        days_from_tokens(rare, ORIGIN),
+        series_key="rare",
+        base_unit="each",
+        is_discrete=True,
+        origins=[ORIGIN - timedelta(days=HORIZON + 7 * j) for j in (2, 1, 0)],
+        horizon=HORIZON,
+        models=("historical_mean", "naive"),
+        registry=default_registry(),
+        forecast_cfg=ForecastConfig(),
+        model_cfg=ModelConfig(),
+        rng=CounterRandom(1),
+    )
+    r = build_class_a_report(
+        [result],
+        models=("historical_mean", "naive"),
+        baseline_id="historical_mean",
+        horizon=HORIZON,
+        spacing=7,
+        rng=CounterRandom(1),
+        n_resamples=20,
+        min_points=1,
+    )
+    slices = r.metrics_by_slice["historical_mean"]
+    sparse = [name for name in slices if name in {"class:intermittent", "class:lumpy"}]
+    assert sparse, slices.keys()
+    for name in sparse:
+        block = slices[name]
+        assert isinstance(block, MetricBlock)
+        assert block.wape.value is None
+        assert block.wape.null_reason == "sparse_class_reported_pooled_only"
+        assert block.mean_pinball.value is not None  # pinball, coverage and bias stay
+    pooled = r.per_model["historical_mean"].headline
+    assert isinstance(pooled, MetricBlock)
+    assert pooled.wape.value is not None  # the pooled WAPE keeps the sparse series

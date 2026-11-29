@@ -48,6 +48,7 @@ from memreda.ingestion.api import (
     BatchSummary,
     CoverageRecord,
     DatasetKind,
+    ExposureFacts,
     ImportBatch,
     InventoryCandidate,
     InventoryEvidence,
@@ -1076,6 +1077,39 @@ class SqlIngestionRepository:
             ),
         )
         return [InventoryEvidence(r.product_id, r.business_date, r.n, r.zeros) for r in rows]
+
+    def exposure_evidence(
+        self, store_id: UUID, product_ids: Sequence[UUID], up_to: date, as_of: datetime
+    ) -> list[ExposureFacts]:
+        """First positive sale and first positive stock count per product, over all history."""
+        params = self._params(store=store_id, products=list(product_ids), up_to=up_to, as_of=as_of)
+        sales: dict[UUID, date] = {
+            r[0]: r[1]
+            for r in self._conn.execute(
+                text(
+                    "SELECT o.product_id, min(o.business_date) FROM ingestion.sales_observation o"
+                    " WHERE o.tenant_id = :tenant AND o.store_id = :store"
+                    " AND o.product_id = ANY(:products) AND o.business_date <= :up_to"
+                    " AND o.quantity_base_qty > 0"
+                    f" AND o.batch_id IN ({_ACTIVE_AS_OF}) GROUP BY 1"
+                ),
+                params,
+            )
+        }
+        stock: dict[UUID, date] = {
+            r[0]: r[1]
+            for r in self._conn.execute(
+                text(
+                    "SELECT o.product_id, min(o.business_date) FROM ingestion.inventory_snapshot o"
+                    " WHERE o.tenant_id = :tenant AND o.store_id = :store"
+                    " AND o.product_id = ANY(:products) AND o.business_date <= :up_to"
+                    " AND o.on_hand_base_qty > 0"
+                    f" AND o.batch_id IN ({_ACTIVE_AS_OF}) GROUP BY 1"
+                ),
+                params,
+            )
+        }
+        return [ExposureFacts(p, sales.get(p), stock.get(p)) for p in dict.fromkeys(product_ids)]
 
     def trace(self, observation_id: UUID) -> TraceRecord | None:
         found: tuple[str, Any] | None = None

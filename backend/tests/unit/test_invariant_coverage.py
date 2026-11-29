@@ -21,7 +21,6 @@ DEFERRED = {
     "I-F15": "the value_kind database constraint: oracle-forecasting task 18",
     "I-F17": "cumulative windows: oracle-forecasting task 16",
     "I-F19": "cumulative windows: oracle-forecasting task 16",
-    "I-E8": "proper-scoring test of the metrics: oracle-forecasting task 11",
 }
 
 

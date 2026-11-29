@@ -238,6 +238,47 @@ class ReliabilityRow:
         }
 
 
+VERDICT_CONSISTENT = "consistent"
+VERDICT_UNDER = "under_covering"
+VERDICT_OVER = "over_covering"
+
+
+@dataclass(frozen=True, slots=True)
+class CalibrationRow:
+    """Central-interval coverage against its nominal level, with a Wilson 95% interval.
+
+    ``under_covering`` when even the upper Wilson bound is below nominal: the intervals are too
+    narrow, a defect. ``over_covering`` when the lower bound is above nominal: wider than
+    claimed. For a whole-unit product over-coverage is expected (a discrete quantile includes
+    the whole step), so it is reported, not flagged as a defect (R15.8).
+    """
+
+    nominal: str
+    hits: int
+    n: int
+    wilson_low: float
+    wilson_high: float
+    verdict: str
+
+    def as_dict(self) -> dict[str, object]:
+        return {
+            "nominal": self.nominal,
+            "hits": self.hits,
+            "n": self.n,
+            "wilson_low": round(self.wilson_low, 6),
+            "wilson_high": round(self.wilson_high, 6),
+            "verdict": self.verdict,
+        }
+
+
+def calibration_row(nominal: str, hits: int, n: int) -> CalibrationRow:
+    interval = wilson_interval(hits, n)
+    low, high = interval if interval is not None else (0.0, 1.0)
+    level = int(nominal) / 100
+    verdict = VERDICT_UNDER if high < level else VERDICT_OVER if low > level else VERDICT_CONSISTENT
+    return CalibrationRow(nominal, hits, n, low, high, verdict)
+
+
 @dataclass(frozen=True, slots=True)
 class MetricBlock:
     n_targets: int
@@ -250,7 +291,15 @@ class MetricBlock:
     wql: dict[str, Metric]
     coverage: dict[str, Metric]
     reliability: tuple[ReliabilityRow, ...]
+    calibration: tuple[CalibrationRow, ...] = ()
     withheld: bool = field(default=False)
+
+    @property
+    def flags(self) -> tuple[str, ...]:
+        """``under_covering:<nominal>`` for every interval that is demonstrably too narrow."""
+        return tuple(
+            f"{VERDICT_UNDER}:{c.nominal}" for c in self.calibration if c.verdict == VERDICT_UNDER
+        )
 
     def as_dict(self) -> dict[str, object]:
         return {
@@ -265,6 +314,8 @@ class MetricBlock:
             "wql": {k: v.as_dict() for k, v in self.wql.items()},
             "coverage": {k: v.as_dict() for k, v in self.coverage.items()},
             "reliability": [row.as_dict() for row in self.reliability],
+            "calibration": [row.as_dict() for row in self.calibration],
+            "flags": list(self.flags),
         }
 
 
@@ -311,9 +362,11 @@ def metric_block(
         wql[label] = value
 
     coverage: dict[str, Metric] = {}
+    calibration: list[CalibrationRow] = []
     for nominal, (low, high) in CENTRAL_INTERVALS.items():
         hits = sum(1 for t in targets if interval_hit(t, low, high))
         coverage[nominal] = Metric(Fraction(hits, n), None, n)
+        calibration.append(calibration_row(nominal, hits, n))
 
     reliability: list[ReliabilityRow] = []
     for i, (label, level) in enumerate(zip(LEVEL_LABELS, LEVELS, strict=True)):
@@ -334,6 +387,7 @@ def metric_block(
         wql=wql,
         coverage=coverage,
         reliability=tuple(reliability),
+        calibration=tuple(calibration),
     )
 
 

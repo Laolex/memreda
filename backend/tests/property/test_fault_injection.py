@@ -170,6 +170,36 @@ FAULTS = (
         ),
         needs_db=True,
     ),
+    Fault(
+        "a class B request answered with class A",
+        "application/backtests.py",
+        "        class_b = request.evidence_class is EvidenceClass.B_KNOWLEDGE_TIME_REPLAY",
+        "        class_b = False",
+        (
+            "tests/integration/test_backtests.py::test_class_b_on_history_loaded_at_once_is_refused_and_never_answered_with_class_a",
+        ),
+        needs_db=True,
+    ),
+    Fault(
+        "class B training read with what is known now",
+        "application/backtests.py",
+        "            train = read_day_inputs(tx.ingestion, store.id, ids, start, origin, k_origin)",
+        "            train = read_day_inputs(tx.ingestion, store.id, ids, start, origin, knowledge)",
+        (
+            "tests/integration/test_backtests_replay.py::test_each_origin_is_replayed_with_what_was_known_then",
+        ),
+        needs_db=True,
+    ),
+    Fault(
+        "class B actuals read with what is known now",
+        "application/backtests.py",
+        "                origin + timedelta(days=horizon), k_actuals,",
+        "                origin + timedelta(days=horizon), knowledge,",
+        (
+            "tests/integration/test_backtests_replay.py::test_each_origin_is_replayed_with_what_was_known_then",
+        ),
+        needs_db=True,
+    ),
 )
 
 

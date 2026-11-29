@@ -926,6 +926,17 @@ D-F18). A non-reconstructable origin is excluded from metrics and counted as
 refused with 422 `knowledge_time_unreconstructable`. Class B is **never** silently
 replaced by class A.
 
+*Implementation note (task 12).* The denominator of `known_fraction` is the number of
+training days known **now** (as of the request's `K`), not the window length. A day that is
+still missing today was not lost by the replay, and counting it would make any store with
+POS downtime unreconstructable. Actuals are read as known at `A_k` = the day after the last
+target + `maturity` (default 7 days); an origin with `A_k > K` is excluded as
+`actuals_not_mature`, and if every origin is excluded without an unreconstructable one the
+code is `no_scorable_origin`. A batch retracted after `K_k` still counts as known at `K_k`,
+so `known_fraction` can exceed 1; that is what was known then. Exposure evidence for a class
+B fold is read at `K_k` and limited to dates up to the origin.
+
+
 #### Claims matrix
 
 | Claim | A | B | C | Notes |

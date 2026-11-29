@@ -387,6 +387,21 @@ def window_only_exposure(days: Sequence[DayInput]) -> ExposureEvidence:
     return ExposureEvidence(found, ExposureBasis.WINDOW_ONLY)
 
 
+def all_history_exposure(
+    first_positive_sale: date | None, first_positive_stock: date | None, origin: date
+) -> ExposureEvidence:
+    """Exposure evidence from all history (design 3.3, I-F20).
+
+    The earlier of the first positive sale and the first positive stock count, ignoring any date
+    after ``origin``: a fold of a backtest must not learn that a product sold later (I-F1). Both
+    inputs are upper bounds on when the product started selling; neither is a listing date.
+    """
+    known = [
+        d for d in (first_positive_sale, first_positive_stock) if d is not None and d <= origin
+    ]
+    return ExposureEvidence(min(known) if known else None, ExposureBasis.ALL_HISTORY)
+
+
 def build_series(
     days: Sequence[DayInput],
     *,

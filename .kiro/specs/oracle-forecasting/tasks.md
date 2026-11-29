@@ -167,12 +167,61 @@ Updated as tasks complete. Findings that changed the specification are listed un
   - **Checkpoint (human), still open:** run the slice on a real-format CSV from a retailer.
     None exists in the repository.
 
+- [x] **Task 10** (exposure from all history). Ingestion read
+  `exposure_evidence(store, products, up_to, as_of)` returns `ExposureFacts` (first positive
+  sale, first positive stock count) over all committed history, active-batch aware.
+  `all_history_exposure` ignores evidence dated after the origin (I-F1). Previews use basis
+  `all_history`; `window_only` remains the fallback inside pure evaluation when no evidence
+  is passed. Tests: `tests/integration/test_forecast_exposure.py` (a sale before the window,
+  retraction before and after `K`, positive versus zero stock counts, a first sale after the
+  origin). *Consequence:* the seed SKU `DEMO-FC-NEWSKU` has an earlier sale, so it is no
+  longer flagged `exposure_window_only` or degraded; the seed test and e2e were updated.
+- [x] **Task 11** (metrics, calibration, power controls). `CalibrationRow` gives each central
+  interval a Wilson verdict (`consistent`, `under_covering`, `over_covering`); only
+  under-coverage is flagged as a defect (over-coverage is expected for whole units).
+  `model_metric_slices` reports by series class and horizon bucket; intermittent and lumpy
+  classes have WAPE null (`sparse_class_reported_pooled_only`).
+  `tests/property/test_evaluation_power.py`: a too-narrow forecaster is flagged; a model
+  against itself has skill 0; an oracle has skill above 0 with an interval excluding 0
+  (at least 18 of 20 seeds); on noise, significance on 40 seeds fails at 7 or more (binomial
+  tail 0.34% at the nominal 5%, 71% at 20%); a probe of 200 noise datasets measured 3.5%.
+  I-E8 (true quantiles minimise expected pinball) is tested exactly and by Monte Carlo and is
+  no longer deferred.
+- [x] **Task 12** (backtests). `application/backtests.py`, `web/backtests.py`,
+  `POST /api/v1/backtests` and `POST /api/v1/backtests/exposure-policy-comparison`
+  (`docs/api-v1.md`). Nothing stored. Shared reader `application/forecast_inputs.py` (also
+  used by the preview). `ClassAReport` became `BacktestReport` (alias kept).
+  - Class B: training as known at 06:00 store time the morning after the origin, actuals as
+    known 7 days after the day after the last target, `min_known_fraction` 0.8 (D-F18). All
+    three are request parameters and placeholders until real upload timing is seen.
+  - Tests: `tests/integration/test_backtests.py` (class A labelled optimistic; class B on
+    history loaded at once refused with `knowledge_time_unreconstructable`; a fixed `as_of`
+    ignores late batches, a late claim and a retraction, and missing target days are counted,
+    not scored; policy comparison; roles; limits; tenant isolation) and
+    `tests/integration/test_backtests_replay.py` (weekly uploads with one week held back:
+    per-origin knowledge times and known fractions, exclusion counting, immature actuals
+    refused with `no_scorable_origin`, replay at a fixed `as_of`). Three faults added to the
+    fault-injection suite (class B answered as class A; class B training or actuals read
+    with current knowledge); all are caught.
+  - *Finding (replay):* with one week uploaded late, class B refused the next origin through
+    the `stale_history` gate and counted that origin's targets as missing actuals, where
+    class A scored both. That gap is the optimism L-E1 warns about.
+  - *Finding (D-F2, synthetic only):* on three products whose first sale was 16 days before
+    the earliest of 8 origins, with claimed zeros before it, `mask` left `naive` and
+    `seasonal_naive` unavailable at the three earliest origins (too few residual pairs for
+    their intervals), while `keep` scored them; the comparison uses only targets both
+    scored. This is a coverage difference, not evidence about accuracy. D-F2 stays open
+    until identified data exists.
+  - *Measured limit:* 50 products x 8 origins (400 folds) took 41 s (class A), 53 s (class B)
+    and 81 s (comparison) on a development machine with synthetic data, so
+    `MAX_BACKTEST_FOLDS` is 160. Task 24 revisits this with background jobs.
+  - Backtests need `analyst` or `admin` (previews allow any role) because of their cost.
 ## Delivery grouping
 
 | Delivery task | Spec tasks | Ends with | What exists afterwards |
 |---|---|---|---|
 | **06 Vertical slice: forecast preview** | 1-9 | Checkpoint on a real-format CSV | A user selects store and SKUs, sees history, forecast bands, a baseline comparison, flags, reasons, and provenance, on synthetic and on imported data. Nothing stored |
-| 07 Evaluation rigor and exposure | 10-12 | Policy comparison report | Full metrics, class A and B backtests, exposure from all history |
+| **07 Evaluation rigor and exposure** | 10-12 | Policy comparison report | Full metrics, class A and B backtests, exposure from all history |
 | 08 Probabilistic models | 13-17 | Synthetic benchmark and a go/no-go on `negbin` | `negbin`, `tsb_empirical`, cumulative windows, scipy |
 | 09 Persistence and provenance | 18-20 | Persisted, replayable runs | Immutable forecast tables, idempotency, replay, API |
 | 10 Evaluation persistence and calibration | 21-23 | Stored backtests, live scoring | Class A, B, C evidence stored; calibration reports; Explorer v1 |

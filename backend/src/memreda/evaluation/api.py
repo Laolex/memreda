@@ -15,10 +15,12 @@ from memreda.evaluation.domain.bootstrap import (
 from memreda.evaluation.domain.compare import Comparison, compare_models
 from memreda.evaluation.domain.evidence import (
     NOTICE_L_E1,
+    NOTICE_L_E2,
     EvidenceClass,
     EvidenceHeader,
     EvidenceNotice,
     class_a_header,
+    class_b_header,
 )
 from memreda.evaluation.domain.metrics import (
     HORIZON_BUCKETS,
@@ -36,10 +38,17 @@ from memreda.evaluation.domain.metrics import (
     pinball,
     wilson_interval,
 )
-from memreda.evaluation.domain.report import ClassAReport, build_class_a_report
+from memreda.evaluation.domain.report import (
+    BacktestReport,
+    ClassAReport,
+    build_class_a_report,
+    build_report,
+)
 from memreda.evaluation.domain.rolling import (
+    FoldData,
     FoldRecord,
     RollingResult,
+    evaluate_folds,
     evaluate_series,
     rolling_origins,
 )
@@ -51,12 +60,15 @@ __all__ = [
     "HORIZON_BUCKETS",
     "MIN_SCORED_POINTS",
     "NOTICE_L_E1",
+    "NOTICE_L_E2",
+    "BacktestReport",
     "BootstrapResult",
     "ClassAReport",
     "Comparison",
     "EvidenceClass",
     "EvidenceHeader",
     "EvidenceNotice",
+    "FoldData",
     "FoldRecord",
     "GroupReport",
     "Metric",
@@ -69,8 +81,11 @@ __all__ = [
     "Withheld",
     "bootstrap_comparison",
     "build_class_a_report",
+    "build_report",
     "class_a_header",
+    "class_b_header",
     "compare_models",
+    "evaluate_folds",
     "evaluate_series",
     "group_report",
     "horizon_bucket",

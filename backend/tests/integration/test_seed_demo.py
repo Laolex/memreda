@@ -233,10 +233,14 @@ def test_the_forecasting_skus_show_the_states_they_were_built_to_show(
     # the stockout run is excluded, not read as low demand
     assert got["DEMO-FC-STOCKOUT"]["data_summary"]["n_censored"] == 10
     assert "censored_days_excluded" in flags("DEMO-FC-STOCKOUT")
-    # claimed zeros before the first sale are pre-exposure, and the forecast says so
-    assert got["DEMO-FC-NEWSKU"]["data_summary"]["leading_days_masked"] == 120
-    assert {"leading_days_masked", "exposure_window_only"} <= flags("DEMO-FC-NEWSKU")
-    assert got["DEMO-FC-NEWSKU"]["primary"]["degraded"] is True
+    # claimed zeros before the first sale are pre-exposure, and the forecast says so. All history
+    # was searched for an earlier sale (none exists), so this is not the degraded window-only case.
+    newsku = got["DEMO-FC-NEWSKU"]
+    assert newsku["data_summary"]["leading_days_masked"] == 120
+    assert newsku["data_summary"]["exposure_basis"] == "all_history"
+    assert {"leading_days_masked", "exposure_unestablished"} <= flags("DEMO-FC-NEWSKU")
+    assert "exposure_window_only" not in flags("DEMO-FC-NEWSKU")
+    assert newsku["primary"]["degraded"] is False
     # a weight-based product keeps fractional quantities
     kg = got["DEMO-FC-KG"]
     assert kg["product"]["is_discrete"] is False

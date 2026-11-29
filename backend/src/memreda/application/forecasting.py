@@ -13,7 +13,6 @@ cannot be forecast is *unknown demand*: it is never forecast as zero and never d
 
 from __future__ import annotations
 
-from collections import defaultdict
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
@@ -28,6 +27,7 @@ from memreda.application.common import (
     require_roles,
     resolve_knowledge_time,
 )
+from memreda.application.forecast_inputs import read_day_inputs, read_exposure
 from memreda.application.ingestion import MAX_QUERY_DAYS
 from memreda.application.unit_of_work import ForecastingPorts, UnitOfWork
 from memreda.application.workspace import TenantNotProvisioned
@@ -48,7 +48,6 @@ from memreda.evaluation.api import (
 from memreda.forecasting.api import (
     MAX_HORIZON_DAYS,
     SLICE_V0,
-    Censoring,
     DayInput,
     ForecastConfig,
     ForecastModel,
@@ -61,6 +60,7 @@ from memreda.forecasting.api import (
     SeriesForecast,
     SeriesProfile,
     TrainingSeries,
+    all_history_exposure,
     build_series,
     config_sha256,
     content_sha256,
@@ -72,10 +72,7 @@ from memreda.forecasting.api import (
     profile_series,
     reject_series,
     unsupported_input_result,
-    window_only_exposure,
 )
-from memreda.forecasting.api import InputStatus as ForecastInputStatus
-from memreda.ingestion.api import fold_daily_sales
 
 MAX_PREVIEW_PRODUCTS = 20
 MAX_COMPARE_ORIGINS = 8
@@ -246,43 +243,17 @@ class ForecastingService:
             # Shared lock before any observation query: waits for an in-flight commit or
             # retraction of this store, then READ COMMITTED gives a fresh snapshot (I-D11).
             tx.ingestion.lock_store(request.store_id, exclusive=False)
-            claims = tx.ingestion.coverage_batches_as_of(
-                request.store_id, read_start, origin, knowledge
+            by_product = read_day_inputs(
+                tx.ingestion, request.store_id, ids, read_start, origin, knowledge
             )
-            entries = fold_daily_sales(
-                product_ids=ids,
-                start=read_start,
-                end=origin,
-                aggregates=tx.ingestion.sales_aggregates(
-                    request.store_id, ids, read_start, origin, knowledge
-                ),
-                coverage=[(s, e) for s, e, _ in claims],
-                coverage_batches=claims,
-                inventory=tx.ingestion.inventory_evidence(
-                    request.store_id, ids, read_start, origin, knowledge
-                ),
-            )
-
-        by_product: dict[UUID, list[DayInput]] = defaultdict(list)
-        for entry in entries:
-            by_product[entry.product_id].append(
-                DayInput(
-                    date=entry.business_date,
-                    status=ForecastInputStatus(entry.status.value),
-                    quantity=entry.quantity_base_qty,
-                    censoring=Censoring(entry.censoring.value),
-                    snapshots=entry.inventory_snapshots,
-                    zero_on_hand_snapshots=entry.zero_on_hand_snapshots,
-                    batch_ids=tuple(entry.batch_ids),
-                    coverage_batch_id=entry.coverage_batch_id,
-                )
-            )
-
+            # The first sale or stock count over ALL history, at the same knowledge time.
+            evidence = read_exposure(tx.ingestion, request.store_id, ids, origin, knowledge)
         root = CounterRandom(request.seed)
         previews = tuple(
             self._series_preview(
                 product,
                 by_product[product.id],
+                evidence.get(product.id, (None, None)),
                 store=store,
                 origin=origin,
                 horizon=horizon,
@@ -292,7 +263,7 @@ class ForecastingService:
             for product in products
         )
         comparison = (
-            self._comparison(products, by_product, previews, request, read_start, root)
+            self._comparison(products, by_product, evidence, request, read_start, root)
             if request.compare_origins
             else None
         )
@@ -351,6 +322,7 @@ class ForecastingService:
         self,
         product: Product,
         days: list[DayInput],
+        evidence: tuple[date | None, date | None],
         *,
         store: Store,
         origin: date,
@@ -367,7 +339,7 @@ class ForecastingService:
             origin=origin,
             base_unit=product.base_unit.value,
             is_discrete=product.base_unit.is_discrete,
-            exposure=window_only_exposure(window),
+            exposure=all_history_exposure(evidence[0], evidence[1], origin),
             config=fcfg,
         )
         if isinstance(built, RejectedInput):
@@ -419,7 +391,7 @@ class ForecastingService:
         self,
         products: list[Product],
         by_product: Mapping[UUID, list[DayInput]],
-        previews: tuple[SeriesPreview, ...],
+        evidence: Mapping[UUID, tuple[date | None, date | None]],
         request: PreviewRequest,
         read_start: date,
         root: CounterRandom,
@@ -452,6 +424,7 @@ class ForecastingService:
                     forecast_cfg=self._fcfg,
                     model_cfg=self._mcfg,
                     rng=root.spawn("evaluation", str(product.id)),
+                    first_evidence=evidence.get(product.id, (None, None)),
                 )
             )
         return build_class_a_report(

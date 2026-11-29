@@ -11,21 +11,31 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 
 from memreda.core.random import RandomSource
 from memreda.evaluation.domain.bootstrap import DEFAULT_RESAMPLES
 from memreda.evaluation.domain.compare import Comparison, compare_models
 from memreda.evaluation.domain.evidence import EvidenceHeader, class_a_header
 from memreda.evaluation.domain.metrics import (
+    HORIZON_BUCKETS,
     MIN_SCORED_POINTS,
     GroupReport,
+    Metric,
+    MetricBlock,
     ScoredTarget,
+    Withheld,
     group_report,
     horizon_bucket,
+    metric_block,
 )
 from memreda.evaluation.domain.rolling import RollingResult
-from memreda.evaluation.domain.strata import Stratum
+from memreda.evaluation.domain.strata import HEADLINE, Stratum
+
+SPARSE_CLASSES = frozenset({"intermittent", "lumpy"})
+# R16.3: for sparse series WAPE is reported pooled only (a per-class WAPE of rare sales is
+# dominated by a few days). The pooled number keeps them.
+REASON_SPARSE_POOLED_ONLY = "sparse_class_reported_pooled_only"
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,7 +57,7 @@ class ModelAvailability:
 
 
 @dataclass(frozen=True, slots=True)
-class ClassAReport:
+class BacktestReport:
     header: EvidenceHeader
     horizon: int
     spacing: int
@@ -61,6 +71,10 @@ class ClassAReport:
     availability: dict[str, ModelAvailability]
     per_model: dict[str, GroupReport]
     comparisons: dict[str, dict[str, Comparison]]
+    metrics_by_slice: dict[str, dict[str, MetricBlock | Withheld]] = field(default_factory=dict)
+    # Class B: origins left out before scoring, by reason, and what was known at each origin.
+    excluded_origins: dict[str, int] = field(default_factory=dict)
+    origin_knowledge: tuple[dict[str, object], ...] = ()
 
     def as_dict(self) -> dict[str, object]:
         return {
@@ -74,8 +88,14 @@ class ClassAReport:
             "bootstrap_resamples": self.n_resamples,
             "folds_requested": self.folds_requested,
             "folds_rejected_by_data_gate": dict(sorted(self.folds_gate_rejected.items())),
+            "origins_excluded": dict(sorted(self.excluded_origins.items())),
+            "origin_knowledge": list(self.origin_knowledge),
             "availability": {k: v.as_dict() for k, v in self.availability.items()},
             "metrics": {k: v.as_dict() for k, v in self.per_model.items()},
+            "metrics_by_slice": {
+                model: {name: block.as_dict() for name, block in by_slice.items()}
+                for model, by_slice in self.metrics_by_slice.items()
+            },
             "comparisons": {
                 model: {name: c.as_dict() for name, c in by_slice.items()}
                 for model, by_slice in self.comparisons.items()
@@ -84,6 +104,26 @@ class ClassAReport:
 
 
 SliceFilter = Callable[[ScoredTarget], bool]
+
+
+def model_metric_slices(
+    targets: Sequence[ScoredTarget], *, min_points: int
+) -> dict[str, MetricBlock | Withheld]:
+    """Headline metrics of one model by series class and by horizon bucket (R16.2)."""
+    headline = [t for t in targets if t.stratum in HEADLINE]
+    out: dict[str, MetricBlock | Withheld] = {}
+    for series_class in sorted({t.series_class for t in headline}):
+        block = metric_block(
+            [t for t in headline if t.series_class == series_class], min_points=min_points
+        )
+        if series_class in SPARSE_CLASSES and isinstance(block, MetricBlock):
+            block = replace(block, wape=Metric(None, REASON_SPARSE_POOLED_ONLY, block.n_targets))
+        out[f"class:{series_class}"] = block
+    for label, low, high in HORIZON_BUCKETS:
+        out[f"horizon:{label}"] = metric_block(
+            [t for t in headline if low <= t.horizon_step <= high], min_points=min_points
+        )
+    return out
 
 
 def comparison_slices(classes: Sequence[str]) -> dict[str, SliceFilter]:
@@ -112,7 +152,10 @@ def build_class_a_report(
     min_points: int = MIN_SCORED_POINTS,
     detail: bool = True,
     interval_slices: frozenset[str] | None = None,
-) -> ClassAReport:
+    header: EvidenceHeader | None = None,
+    excluded_origins: dict[str, int] | None = None,
+    origin_knowledge: tuple[dict[str, object], ...] = (),
+) -> BacktestReport:
     """``interval_slices`` limits which comparison slices get a bootstrap interval.
 
     ``None`` (the default) bootstraps every slice. The others keep their exact point
@@ -172,8 +215,13 @@ def build_class_a_report(
             )
         comparisons[model_id] = by_slice
 
-    return ClassAReport(
-        header=class_a_header(),
+    metrics_by_slice = (
+        {m: model_metric_slices(by_model[m], min_points=min_points) for m in models}
+        if detail
+        else {}
+    )
+    return BacktestReport(
+        header=header or class_a_header(),
         horizon=horizon,
         spacing=spacing,
         models=tuple(models),
@@ -186,4 +234,12 @@ def build_class_a_report(
         availability=availability,
         per_model=per_model,
         comparisons=comparisons,
+        metrics_by_slice=metrics_by_slice,
+        excluded_origins=dict(excluded_origins or {}),
+        origin_knowledge=origin_knowledge,
     )
+
+
+# The report was class A only when it was named; the name is kept for existing callers.
+ClassAReport = BacktestReport
+build_report = build_class_a_report

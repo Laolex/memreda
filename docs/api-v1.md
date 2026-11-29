@@ -95,6 +95,42 @@ Reads need any role (a preview writes nothing). Response:
   carry `interval_not_computed`. This is not an estimate of production accuracy.
 - The same request with the same `as_of` returns the same `content_sha256`.
 
+## Backtests (ORACLE task 12)
+
+| Method and path | Body | Success | Errors |
+|---|---|---|---|
+| `POST /backtests` | `{store_id, product_ids (1..50, distinct), evidence_class? ("A" \| "B", default "A"), horizon_days? (1..28, default 14), n_origins? (1..26, default 8), spacing_days? (1..28, default 7), last_origin?, as_of?, seed?, pre_exposure_policy? ("mask" \| "keep"), origin_lag_hours? (0..24, default 6), maturity_days? (0..60, default 7), min_known_fraction? ((0, 1], default 0.8)}` | 200 report | 403 `insufficient_role`; 404 `store_not_found` / `product_not_found`; 422 `backtest_too_large` (products x origins > 160), `invalid_origins`, `invalid_horizon`, `invalid_product_list`, `duplicate_product`, `invalid_seed`, `invalid_known_fraction`, `invalid_origin_lag`, `invalid_maturity`, `no_history`, `targets_in_future`, `knowledge_time_unreconstructable`, `no_scorable_origin`, `as_of_in_future` |
+| `POST /backtests/exposure-policy-comparison` | the same, without `pre_exposure_policy` | 200 comparison | as above, plus 422 `policy_not_allowed` |
+
+Backtests need the `analyst` or `admin` role: they write nothing, but one request can take
+about 30 seconds. Nothing is stored (stored backtests are task 21).
+
+- Origins step back `spacing_days` from `last_origin`. By default `last_origin` is the latest
+  origin whose targets are all on or before the store's last committed day; for class B it is
+  also early enough for its actuals to be mature.
+- **Class A** reads everything known at `as_of` once and cuts folds from it. The report says
+  `optimistic: true` with notice `L-E1`: it ignores when the data arrived.
+- **Class B** replays each origin `t` with the data recorded by `t + 1 day` at
+  `origin_lag_hours` store time, and scores it with the actuals recorded `maturity_days` after
+  the day after its last target. `origin_knowledge` lists, per origin, both knowledge times,
+  `known_fraction` (training days known then over training days known now) and whether it was
+  included. Origins below `min_known_fraction` are left out as
+  `knowledge_time_unreconstructable`; origins whose actuals are not yet mature as
+  `actuals_not_mature`; both are counted in `origins_excluded`. If no origin is left the
+  request fails with 422 and `excluded_origins`. A class B request is never answered with
+  class A results.
+- The report has `evidence_class`, `optimistic`, `notice`, `persisted: false`,
+  `value_kind: "estimated"`, `data_origin`, `origins`, `pre_exposure_policy`,
+  `config_sha256`, `folds_requested`, `folds_rejected_by_data_gate`, `availability` per
+  model, `metrics` per model (stratum counts including `missing`, headline and per-stratum
+  blocks; groups under 200 targets are `withheld`), `metrics_by_slice` (series class and
+  horizon bucket; sparse classes have WAPE null), and `comparisons` against the baseline.
+- The comparison endpoint runs the request once with `mask` and once with `keep` at one
+  knowledge time and returns both reports plus `keep_vs_mask` per model, computed on the
+  targets both scored. It is evidence for decision D-F2, not a recommendation.
+- The same request with the same `as_of` returns the same body. None of these numbers is an
+  estimate of production accuracy.
+
 ## Decisions (ADR 0001, unchanged)
 
 `POST /recommendations/{id}/decisions` with `Idempotency-Key`.

@@ -73,6 +73,7 @@ __all__ = [
     "DailySalesStatus",
     "DatasetKind",
     "EvaluationResult",
+    "ExposureFacts",
     "FileLevelError",
     "HistoryEvent",
     "ImportBatch",
@@ -282,6 +283,21 @@ class CoverageRecord:
 
 
 @dataclass(frozen=True, slots=True)
+class ExposureFacts:
+    """Earliest evidence that a product was on sale at a store, as of a knowledge time.
+
+    ``first_positive_sale`` and ``first_positive_stock`` are the earliest business dates, at or
+    before a cutoff, with a sale above zero or an on-hand count above zero in an active batch.
+    Each is an upper bound on when the product started selling; neither is a listing date
+    (none exists). ``None`` means no such evidence (oracle-forecasting design 3.3).
+    """
+
+    product_id: UUID
+    first_positive_sale: date | None
+    first_positive_stock: date | None
+
+
+@dataclass(frozen=True, slots=True)
 class TraceRecord:
     observation_id: UUID
     observation_kind: str  # "sales" | "inventory"
@@ -431,4 +447,7 @@ class IngestionRepository(Protocol):
     def inventory_evidence(
         self, store_id: UUID, product_ids: Sequence[UUID], start: date, end: date, as_of: datetime
     ) -> list[InventoryEvidence]: ...
+    def exposure_evidence(
+        self, store_id: UUID, product_ids: Sequence[UUID], up_to: date, as_of: datetime
+    ) -> list[ExposureFacts]: ...
     def trace(self, observation_id: UUID) -> TraceRecord | None: ...

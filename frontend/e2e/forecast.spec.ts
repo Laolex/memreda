@@ -81,8 +81,10 @@ test.describe("forecast explorer", () => {
     await expect(card("DEMO-FC-STOCKOUT").locator("[data-kind='censored']")).toHaveCount(10);
     // missing upload days are marks, not values
     expect(await card("DEMO-FC-GAPPY").locator("[data-kind='missing']").count()).toBeGreaterThan(5);
-    // a new product's early covered zeros are pre-exposure, and the forecast is marked degraded
-    await expect(card("DEMO-FC-NEWSKU").getByText("degraded", { exact: true }).first()).toBeVisible();
+    // a new product's early covered zeros are left out as "before the first sale", and it says so
+    await expect(card("DEMO-FC-NEWSKU").locator("[data-kind='pre_exposure']")).toHaveCount(0); // outside the 8-week view
+    await expect(card("DEMO-FC-NEWSKU").getByText(/120 before the first sale or stock/)).toBeVisible();
+    await expect(card("DEMO-FC-NEWSKU").getByText(/Zero-sales days before the product's first recorded sale/)).toBeVisible();
 
     const comparison = result.getByTestId("comparison");
     await expect(comparison).toContainText("Evidence class A · optimistic");
