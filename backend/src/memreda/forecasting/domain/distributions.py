@@ -9,7 +9,7 @@ Derived quantities (cumulative counts, the nine grid quantiles, the exact mean) 
 once when the distribution is built, so reading them is free. A profile of a 20-product preview
 showed they were otherwise recomputed many times per forecast.
 
-Later tasks add ``BetaNegativeBinomial`` and a zero-inflated family behind the same interface.
+The parametric and zero-inflated families of task 13 are in ``families.py``.
 """
 
 from __future__ import annotations
@@ -137,8 +137,8 @@ class Empirical:
         }
 
 
-def distribution_from_spec(spec: dict[str, Any]) -> Empirical:
-    """Rebuild a distribution from its stored spec, so its CDF can be recomputed (R9.6)."""
+def empirical_from_spec(spec: dict[str, Any]) -> Empirical:
+    """Rebuild an ``Empirical`` from its spec (``families.distribution_from_spec`` reads any)."""
     if spec.get("family") != "empirical":
         raise InvalidDistribution("unknown_family", str(spec.get("family")))
     try:

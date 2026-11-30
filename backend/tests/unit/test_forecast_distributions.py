@@ -10,7 +10,8 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from memreda.forecasting.domain.config import QUANTILE_GRID_ID
-from memreda.forecasting.domain.distributions import Empirical, distribution_from_spec
+from memreda.forecasting.domain.distributions import Empirical
+from memreda.forecasting.domain.families import distribution_from_spec
 from memreda.forecasting.domain.quantiles import (
     CENTRAL_INTERVALS,
     LEVEL_LABELS,

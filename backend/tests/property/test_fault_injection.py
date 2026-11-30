@@ -171,6 +171,24 @@ FAULTS = (
         needs_db=True,
     ),
     Fault(
+        "count quantile one step too high",
+        "forecasting/domain/families.py",
+        'return Decimal(int(np.searchsorted(table, target, side="left")))',
+        'return Decimal(int(np.searchsorted(table, target, side="left")) + 1)',
+        (
+            "tests/property/test_forecast_family_properties.py::test_count_quantiles_follow_the_cdf_definition",
+        ),
+    ),
+    Fault(
+        "vector stream mixer differs from the scalar stream",
+        "core/random_np.py",
+        "    x ^= x >> np.uint64(27)",
+        "    x ^= x >> np.uint64(28)",
+        (
+            "tests/unit/test_random_np.py::test_the_vector_stream_equals_the_scalar_stream_bit_for_bit",
+        ),
+    ),
+    Fault(
         "a class B request answered with class A",
         "application/backtests.py",
         "        class_b = request.evidence_class is EvidenceClass.B_KNOWLEDGE_TIME_REPLAY",

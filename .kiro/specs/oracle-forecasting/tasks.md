@@ -216,6 +216,23 @@ Updated as tasks complete. Findings that changed the specification are listed un
     and 81 s (comparison) on a development machine with synthetic data, so
     `MAX_BACKTEST_FOLDS` is 160. Task 24 revisits this with background jobs.
   - Backtests need `analyst` or `admin` (previews allow any role) because of their cost.
+- [x] **Task 13** (numerical dependencies and families). numpy and scipy added (ADR 0007
+  addendum, task 13), with `scipy-stubs` for `mypy --strict`. `core/random_np.py`:
+  `uniform_array`, equal to the scalar stream bit for bit (Hypothesis, including indices
+  near 2**63). `forecasting/domain/families.py`: `BetaNegativeBinomial`, `GammaPoissonNB`
+  (also the Plan B plug-in NB via `from_mean_dispersion`) and `ZeroInflatedEmpirical`, all
+  with `quantile`, `cdf`, `mean_exact`, `quantiles` and `spec`; `distribution_from_spec`
+  now reads every family. Typed refusals: `heavy_tail` (`a <= 2`), `invalid_parameter`,
+  `numeric_range`, `numeric_error`, never NaN.
+  - Tests: `tests/unit/test_forecast_families.py` (V1 to V4, refusals, table extension),
+    `tests/property/test_forecast_family_properties.py` (CDF definition for every family,
+    ordered, nonnegative, whole-unit grid quantiles, spec round trip, totality),
+    `tests/unit/test_random_np.py`. Two faults added to the fault-injection suite (a count
+    quantile one step too high; a vector mixer that differs); both caught.
+  - *Findings:* scipy's `nbinom.pmf` returns NaN at `p = 0` and `p = 1`, so V1's reference
+    integrand defines the endpoint limits itself. QAWS quadrature loses precision for
+    large Beta exponents, so V1 uses it only for `b < 1` and plain adaptive quadrature
+    otherwise. The families are not yet used by any model (tasks 14 and 15).
 ## Delivery grouping
 
 | Delivery task | Spec tasks | Ends with | What exists afterwards |

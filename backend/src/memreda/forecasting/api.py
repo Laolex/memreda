@@ -14,8 +14,14 @@ from memreda.forecasting.domain.config import (
     ModelConfig,
     PreExposurePolicy,
 )
-from memreda.forecasting.domain.distributions import Empirical, distribution_from_spec
+from memreda.forecasting.domain.distributions import Empirical
 from memreda.forecasting.domain.eligibility import matrix
+from memreda.forecasting.domain.families import (
+    BetaNegativeBinomial,
+    GammaPoissonNB,
+    ZeroInflatedEmpirical,
+    distribution_from_spec,
+)
 from memreda.forecasting.domain.flags import FLAGS, FlagInfo, Severity, flag_text, is_degraded
 from memreda.forecasting.domain.gates import (
     REASON_TEXT,
@@ -96,6 +102,7 @@ __all__ = [
     "REASON_TEXT",
     "SLICE_V0",
     "AttemptStatus",
+    "BetaNegativeBinomial",
     "Censoring",
     "ChainEntry",
     "DayForecast",
@@ -109,6 +116,7 @@ __all__ = [
     "ForecastConfig",
     "ForecastModel",
     "ForecastResult",
+    "GammaPoissonNB",
     "GateResult",
     "InputStatus",
     "ModelConfig",
@@ -127,6 +135,7 @@ __all__ = [
     "SeriesView",
     "Severity",
     "TrainingSeries",
+    "ZeroInflatedEmpirical",
     "all_history_exposure",
     "build_series",
     "config_sha256",

@@ -66,3 +66,28 @@ evaluation spec". No real data exists, so no model has evidence.
   vectorization, and horizon-prefix stability.
 - **`tsb_empirical` `alpha` is 0.05, not 0.1**; all smoothing constants remain
   placeholders until a pre-registered backtest (D-F1).
+
+## Addendum, task 13 (dependencies added)
+
+- **Added:** `numpy>=2.2,<3` (locked 2.5.5) and `scipy>=1.15,<2` (locked 1.18.1) as
+  runtime dependencies; `scipy-stubs>=1.18.1.1,<1.19` as a development dependency so
+  `mypy --strict` checks calls into scipy. Nothing else was added.
+- **Why each is needed:** scipy provides `gammaln` and `betaln` for the negative binomial
+  log-pmfs and `betaincinv` / `gammaincinv` / `nbinom.ppf` for inverse-transform sampling
+  of windows (task 16), and its quadrature is the independent reference in check V1.
+  numpy provides the vectorised `uint64` stream that 10,000-path windows need (task 16)
+  and the chunked CDF tables.
+- **Where they are used:** `forecasting/domain/families.py` (scipy.special, numpy) and
+  `core/random_np.py` (numpy). `core/random.py` stays standard-library only. The domain
+  purity test still forbids `numpy.random`; no library sampler is used.
+- **Precision:** the count families' CDFs are float64 sums with a stated quantile tolerance
+  of `1e-12`, so their `cdf` and `mean_exact` return the exact value of a float result as a
+  `Fraction`, not an exact rational. `Empirical` and `ZeroInflatedEmpirical` stay exact.
+  Specs store floats as `float.hex` strings, which round-trip exactly.
+- **Verification run in CI:** V1 (pmf equals the integrated NB x Beta mixture to 1e-10 on a
+  27-point grid), V2 (moments equal pmf sums; the window oracle equals a seeded
+  simulation within 4 standard errors), V3 (recurrence equals the direct expression),
+  V4 (BetaNB at `r = 1e6` equals the Gamma-Poisson branch to 1e-5 in CDF), the
+  CDF-definition properties for every family, and the vector stream equal to the scalar
+  stream bit for bit. The run metadata already records numpy and scipy versions in the
+  platform fingerprint.
