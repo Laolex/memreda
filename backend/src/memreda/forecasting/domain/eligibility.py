@@ -38,7 +38,7 @@ class MatrixRow:
 
 
 def matrix(cfg: ModelConfig) -> dict[str, MatrixRow]:
-    """One row per implemented model. ``tsb_empirical`` joins in task 15."""
+    """One row per implemented model (design 4.3)."""
     rows = (
         MatrixRow(
             "seasonal_naive",
@@ -79,6 +79,17 @@ def matrix(cfg: ModelConfig) -> dict[str, MatrixRow]:
             cfg.negbin_min_usable,
             cfg.negbin_min_positive,
             cfg.negbin_last_usable_within,
+            cfg.min_usable_fraction,
+            False,
+            False,
+            ("primary",),
+        ),
+        MatrixRow(
+            "tsb_empirical",
+            False,
+            cfg.tsb_min_usable,
+            cfg.tsb_min_positive,
+            cfg.tsb_last_usable_within,
             cfg.min_usable_fraction,
             False,
             False,

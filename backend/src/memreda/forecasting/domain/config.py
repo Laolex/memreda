@@ -123,6 +123,16 @@ class ModelConfig:
     negbin_weekday_min_usable: int = 8  # per weekday, for seven groups instead of one
     negbin_phi_max: Fraction = Fraction(10)
     negbin_variant: str = "posterior"  # "posterior" (Beta-NB) or "plugin" (Plan B)
+    # tsb_empirical (design 4.4.5); smoothing constants are placeholders (D-F1)
+    tsb_min_usable: int = 14
+    tsb_min_positive: int = 3
+    tsb_last_usable_within: int = 7
+    tsb_alpha: Fraction = Fraction(1, 20)  # occurrence: weight (1 - alpha)^(calendar days)
+    tsb_beta: Fraction = Fraction(1, 10)  # sizes: weight (1 - beta)^(rank among sale days)
+    tsb_prior_a: Fraction = Fraction(1, 2)  # occurrence prior Beta(a, b)
+    tsb_prior_b: Fraction = Fraction(1, 2)
+    tsb_max_sizes: int = 50  # K: the most recent positive sizes kept
+    tsb_few_events: int = 10  # fewer positive days than this: few_demand_events
 
     def __post_init__(self) -> None:
         if self.seasonal_period < 1 or self.seasonal_extra_weeks < 0:
@@ -137,6 +147,10 @@ class ModelConfig:
             raise ValueError("negbin_phi_max must be > 0")
         if self.negbin_variant not in {"posterior", "plugin"}:
             raise ValueError("negbin_variant must be 'posterior' or 'plugin'")
+        if not (0 < self.tsb_alpha < 1 and 0 < self.tsb_beta < 1):
+            raise ValueError("tsb_alpha and tsb_beta must be in (0, 1)")
+        if self.tsb_prior_a <= 0 or self.tsb_prior_b <= 0 or self.tsb_max_sizes < 1:
+            raise ValueError("the tsb prior must be proper and tsb_max_sizes >= 1")
 
     def canonical(self) -> dict[str, Any]:
         return {
@@ -161,4 +175,13 @@ class ModelConfig:
             "negbin_weekday_min_usable": self.negbin_weekday_min_usable,
             "negbin_phi_max": _frac(self.negbin_phi_max),
             "negbin_variant": self.negbin_variant,
+            "tsb_min_usable": self.tsb_min_usable,
+            "tsb_min_positive": self.tsb_min_positive,
+            "tsb_last_usable_within": self.tsb_last_usable_within,
+            "tsb_alpha": _frac(self.tsb_alpha),
+            "tsb_beta": _frac(self.tsb_beta),
+            "tsb_prior_a": _frac(self.tsb_prior_a),
+            "tsb_prior_b": _frac(self.tsb_prior_b),
+            "tsb_max_sizes": self.tsb_max_sizes,
+            "tsb_few_events": self.tsb_few_events,
         }

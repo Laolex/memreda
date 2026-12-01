@@ -225,6 +225,24 @@ FAULTS = (
         ),
     ),
     Fault(
+        "tsb occurrence weights by position, not calendar distance",
+        "forecasting/domain/models/tsb_empirical.py",
+        "    for day, value in view.usable():\n        weight = keep ** (view.origin - day).days",
+        "    usable = list(view.usable())\n"
+        "    for i, (day, value) in enumerate(usable):\n"
+        "        weight = keep ** (len(usable) - 1 - i)",
+        (
+            "tests/unit/test_forecast_tsb.py::test_masked_days_lower_the_occurrence_weight_by_calendar_distance",
+        ),
+    ),
+    Fault(
+        "tsb size weights favour the oldest sale",
+        "forecasting/domain/models/tsb_empirical.py",
+        "    for rank, value in enumerate(reversed(positives)):",
+        "    for rank, value in enumerate(positives):",
+        ("tests/unit/test_forecast_tsb.py::test_occurrence_and_sizes_by_hand",),
+    ),
+    Fault(
         "a class B request answered with class A",
         "application/backtests.py",
         "        class_b = request.evidence_class is EvidenceClass.B_KNOWLEDGE_TIME_REPLAY",

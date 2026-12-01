@@ -263,6 +263,29 @@ Updated as tasks complete. Findings that changed the specification are listed un
     fast-path test, where `log(model / baseline)` underflows. Real losses are 0 or at least
     about 1e-9, so the domain is now stated on `SeriesLossPath` and the generator draws
     from it; production code is unchanged.
+- [x] **Task 15** (`tsb_empirical` and sensitivity report).
+  `forecasting/domain/models/tsb_empirical.py` (design 4.4.5): calendar-discounted
+  Beta-Bernoulli occurrence (no initial state), sizes weighted per sale event over the latest
+  50, daily predictive `ZeroInflatedEmpirical`. All arithmetic is exact: the size weights
+  `(1 - beta)^rank` are scaled to integer counts, so results do not depend on the platform.
+  Eligibility row (any unit, 14 usable, 3 positive, primary only); flags `few_demand_events`
+  (under 10 positive days), `size_support_limited`, `weekday_effect_not_modelled`. Registered;
+  no policy uses it yet.
+  - Tests: `tests/unit/test_forecast_tsb.py` (parameters by hand, moments and quantiles
+    against the exact pmf, calendar weights with a gap, `p_tilde` equal to the TSB recursion
+    within `0.95^366`, the prior's pull on rare items, eligibility, whole units and observed
+    kilogram sizes, the 50-size limit), `tests/property/test_forecast_tsb_properties.py`
+    (dense versus sparse, translation, sizes unchanged by inserted gaps, censored invariance,
+    totality). Two faults added (position weights, size ranks reversed); both caught.
+  - Sensitivity report `docs/reports/tsb-sensitivity-synthetic.md` (`make report-tsb`, six
+    synthetic fixtures, alpha x beta x prior). *Findings:* for a rare item (7 sales in 182 days)
+    the settings move `p_tilde` from 0.006 to 0.143 and the 99% quantile from 0 to 12, so the
+    prior and `alpha` are first-order choices there (D-F1). For a rate that rose from 0.1 to 0.5
+    over the last 30 days, `p_tilde` is 0.24 to 0.37: the model lags a change, more so with a
+    small `alpha`. For frequent sales the settings barely matter.
+  - *Open:* the production policy `rule_v1` (design 4.3) is not implemented. Both new models
+    are available but previews and backtests still use `slice_v0`; wiring `rule_v1` (with its
+    series-class condition) needs a task, and should follow the task 17 checkpoint.
 ## Delivery grouping
 
 | Delivery task | Spec tasks | Ends with | What exists afterwards |

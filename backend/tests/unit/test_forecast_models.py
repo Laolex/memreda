@@ -279,7 +279,9 @@ def test_quantities_never_go_below_zero_even_when_residuals_are_negative() -> No
 # ---------------------------------------------------------------- the eligibility matrix
 def test_the_matrix_is_data_driven_by_the_model_config() -> None:
     rows = matrix(MCFG)
-    assert set(rows) == {"seasonal_naive", "historical_mean", "naive", "negbin"}
+    assert set(rows) == {"seasonal_naive", "historical_mean", "naive", "negbin", "tsb_empirical"}
+    tsb = rows["tsb_empirical"]  # design 4.3: any unit, n >= 14, >= 3 positive, primary only
+    assert (tsb.discrete_only, tsb.min_usable, tsb.min_positive) == (False, 14, 3)
     nb = rows["negbin"]  # design 4.3: discrete only, n >= 28, >= 10 positive, primary only
     assert (nb.discrete_only, nb.min_usable, nb.min_positive) == (True, 28, 10)
     assert (nb.last_usable_within_days, nb.roles) == (7, ("primary",))
