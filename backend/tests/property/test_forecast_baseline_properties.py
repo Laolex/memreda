@@ -15,6 +15,7 @@ from hypothesis import strategies as st
 
 from memreda.core.random import CounterRandom
 from memreda.forecasting.domain.config import ForecastConfig, ModelConfig
+from memreda.forecasting.domain.distributions import Empirical
 from memreda.forecasting.domain.gates import Outcome
 from memreda.forecasting.domain.models.base import ForecastResult, validate_result
 from memreda.forecasting.domain.models.historical_mean import HistoricalMean
@@ -40,6 +41,12 @@ from tests.fixtures.synthetic.forecasting import (
 CFG = ForecastConfig()
 MCFG = ModelConfig()
 MODELS = (SeasonalNaive(), HistoricalMean(), Naive())
+
+
+def emp(day: Any) -> Empirical:
+    """The baselines' distribution is always an ``Empirical``; narrow the family union."""
+    assert isinstance(day.distribution, Empirical)
+    return day.distribution
 
 
 @st.composite
@@ -212,7 +219,7 @@ def test_every_residual_distribution_equals_an_independent_calendar_definition(
                 if later in values:
                     sample = max(Decimal(0), values[anchor] + values[later] - values[d])
                     expected[sample] = expected.get(sample, 0) + 1
-            got = dict(zip(day.distribution.values, day.distribution.counts, strict=True))
+            got = dict(zip(emp(day).values, emp(day).counts, strict=True))
             assert got == expected
 
 

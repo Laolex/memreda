@@ -189,6 +189,42 @@ FAULTS = (
         ),
     ),
     Fault(
+        "negbin weights by position, not calendar distance",
+        "forecasting/domain/models/negbin.py",
+        "    weights = [2.0 ** (-(origin - day).days / half_life) for day, _ in pairs]",
+        "    weights = [2.0 ** (-(len(pairs) - 1 - i) / half_life) for i, _ in enumerate(pairs)]",
+        (
+            "tests/unit/test_forecast_negbin.py::test_weights_follow_calendar_distance_so_a_gap_changes_them",
+        ),
+    ),
+    Fault(
+        "negbin dispersion without the leverage correction",
+        "forecasting/domain/models/negbin.py",
+        "        k = fit.n_eff / (fit.n_eff - 1.0)",
+        "        k = 1.0",
+        (
+            "tests/unit/test_forecast_negbin.py::test_parameters_by_hand_on_a_tiny_unweighted_series",
+        ),
+    ),
+    Fault(
+        "negbin heavy-tail guard removed",
+        "forecasting/domain/models/negbin.py",
+        "        if not a > MIN_A:",
+        "        if not a > 2.0:",
+        (
+            "tests/unit/test_forecast_negbin.py::test_heavy_overdispersion_on_little_data_is_a_typed_heavy_tail_failure",
+        ),
+    ),
+    Fault(
+        "negbin level posterior forgets r",
+        "forecasting/domain/models/negbin.py",
+        "    return prior_a + r * w_total, prior_b + s_total",
+        "    return prior_a + w_total, prior_b + s_total",
+        (
+            "tests/property/test_negbin_verification.py::test_v5_simulation_based_calibration_ranks_are_uniform",
+        ),
+    ),
+    Fault(
         "a class B request answered with class A",
         "application/backtests.py",
         "        class_b = request.evidence_class is EvidenceClass.B_KNOWLEDGE_TIME_REPLAY",

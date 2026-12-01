@@ -10,6 +10,7 @@ import pytest
 
 from memreda.core.random import CounterRandom
 from memreda.forecasting.domain.config import ForecastConfig, ModelConfig
+from memreda.forecasting.domain.distributions import Empirical
 from memreda.forecasting.domain.eligibility import basic_reasons, matrix
 from memreda.forecasting.domain.models.base import ForecastResult, ModelFailure, validate_result
 from memreda.forecasting.domain.models.historical_mean import HistoricalMean
@@ -29,6 +30,12 @@ D = Decimal
 CFG = ForecastConfig()
 MCFG = ModelConfig()
 RNG = CounterRandom(11)
+
+
+def emp(day: Any) -> Empirical:
+    """The baselines' distribution is always an ``Empirical``; narrow the family union."""
+    assert isinstance(day.distribution, Empirical)
+    return day.distribution
 
 
 def prepared(tokens: list[Any], **kw: Any) -> tuple[SeriesView, SeriesProfile]:
@@ -110,7 +117,7 @@ def test_seasonal_residuals_match_an_independent_brute_force_definition() -> Non
         for e in residuals:
             sample = max(D(0), values[anchor] + e)
             expected[sample] = expected.get(sample, 0) + 1
-        assert dict(zip(day.distribution.values, day.distribution.counts, strict=True)) == expected
+        assert dict(zip(emp(day).values, emp(day).counts, strict=True)) == expected
     assert len(residuals) == day.derivation["n_pairs"] == 63
 
 
@@ -138,7 +145,7 @@ def test_residuals_on_a_gappy_series_are_calendar_pairs_not_position_pairs() -> 
         for e in residuals:
             sample = max(D(0), values[anchor] + e)
             expected[sample] = expected.get(sample, 0) + 1
-        assert dict(zip(day.distribution.values, day.distribution.counts, strict=True)) == expected
+        assert dict(zip(emp(day).values, emp(day).counts, strict=True)) == expected
         assert day.derivation["n_pairs"] == len(residuals)
     assert len(residuals) < 73  # the gaps really removed pairs
 
@@ -199,11 +206,11 @@ def test_naive_by_hand_on_an_alternating_series() -> None:
     tokens: list[Any] = [2 if i % 2 == 0 else 4 for i in range(40)]
     result = run(Naive(), tokens)
     first, second = result.days[0], result.days[1]
-    assert (first.distribution.values, first.distribution.counts) == ((D(2), D(6)), (19, 20))
+    assert (emp(first).values, emp(first).counts) == ((D(2), D(6)), (19, 20))
     assert first.quantiles()[4] == D(6)  # median: cumulative 19/39 < 0.5, so the next value
     assert first.derivation == {"anchor": ORIGIN.isoformat(), "lag_days": 1, "n_pairs": 39}
     # lag 2 compares days of equal parity: every residual is 0, so the forecast is exactly 4
-    assert (second.distribution.values, second.distribution.counts) == ((D(4),), (38,))
+    assert (emp(second).values, emp(second).counts) == ((D(4),), (38,))
     assert "weekday_effect_not_modelled" in result.flags
 
 
@@ -231,7 +238,7 @@ def test_naive_with_too_few_pairs_at_some_lag_is_ineligible_with_that_lag() -> N
 def test_a_continuous_unit_keeps_fractions_and_a_discrete_unit_never_gets_them() -> None:
     kg = [D("2.5"), D("3.25"), D("1")] * 10
     result = run(HistoricalMean(), kg, is_discrete=False, base_unit="kg")
-    assert {D("1"), D("2.5"), D("3.25")} == set(result.days[0].distribution.values)
+    assert {D("1"), D("2.5"), D("3.25")} == set(emp(result.days[0]).values)
     assert result.days[0].mean == D("2.250000")
     each = run(SeasonalNaive(), weekly_tokens(70))
     for day in each.days:
@@ -257,22 +264,25 @@ def test_residual_models_keep_fractional_quantities_exactly() -> None:
                 if later in values:
                     sample = max(D(0), values[anchor] + values[later] - v)
                     expected[sample] = expected.get(sample, 0) + 1
-            got = dict(zip(day.distribution.values, day.distribution.counts, strict=True))
+            got = dict(zip(emp(day).values, emp(day).counts, strict=True))
             assert got == expected
-            assert any(q != q.to_integral_value() for q in day.distribution.values)
+            assert any(q != q.to_integral_value() for q in emp(day).values)
 
 
 def test_quantities_never_go_below_zero_even_when_residuals_are_negative() -> None:
     # anchor 1, residuals down to -9: the sum is clipped at 0, never negative
     tokens: list[Any] = [10, 1] * 20
     result = run(SeasonalNaive(), tokens, horizon=2)
-    assert all(min(d.distribution.values) >= 0 for d in result.days)
+    assert all(min(emp(d).values) >= 0 for d in result.days)
 
 
 # ---------------------------------------------------------------- the eligibility matrix
 def test_the_matrix_is_data_driven_by_the_model_config() -> None:
     rows = matrix(MCFG)
-    assert set(rows) == {"seasonal_naive", "historical_mean", "naive"}
+    assert set(rows) == {"seasonal_naive", "historical_mean", "naive", "negbin"}
+    nb = rows["negbin"]  # design 4.3: discrete only, n >= 28, >= 10 positive, primary only
+    assert (nb.discrete_only, nb.min_usable, nb.min_positive) == (True, 28, 10)
+    assert (nb.last_usable_within_days, nb.roles) == (7, ("primary",))
     assert rows["seasonal_naive"].min_usable == 28
     assert rows["historical_mean"].min_usable == 14
     assert rows["naive"].min_usable == 21

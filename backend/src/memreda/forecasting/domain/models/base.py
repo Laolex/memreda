@@ -16,6 +16,7 @@ from typing import Any, ClassVar, Protocol
 from memreda.core.random import RandomSource
 from memreda.forecasting.domain.config import ModelConfig
 from memreda.forecasting.domain.distributions import Empirical
+from memreda.forecasting.domain.families import AnyDistribution
 from memreda.forecasting.domain.quantiles import (
     LEVELS,
     MEDIAN_INDEX,
@@ -43,7 +44,7 @@ class ModelFailure:
 class DayForecast:
     target_date: date
     horizon_step: int
-    distribution: Empirical
+    distribution: AnyDistribution
     derivation: dict[str, Any] = field(default_factory=dict)
 
     def quantiles(self) -> tuple[Decimal, ...]:
@@ -104,6 +105,7 @@ def validate_result(
         mean = day.mean
         if not mean.is_finite() or mean < 0:
             raise InvalidDistribution("invalid_mean", str(mean))
-        support = day.distribution.values
-        if not support[0] <= day.distribution.mean_exact() <= support[-1]:
-            raise InvalidDistribution("mean_outside_support")
+        if isinstance(day.distribution, Empirical):
+            support = day.distribution.values
+            if not support[0] <= day.distribution.mean_exact() <= support[-1]:
+                raise InvalidDistribution("mean_outside_support")

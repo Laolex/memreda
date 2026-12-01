@@ -32,7 +32,12 @@ UPPER_TAIL = 0.975
 
 @dataclass(frozen=True, slots=True)
 class SeriesLossPath:
-    """Per-origin losses of the model and the baseline for one series, in origin order."""
+    """Per-origin losses of the model and the baseline for one series, in origin order.
+
+    Domain: each loss is 0 or a sum of mean pinball losses of 6-decimal quantities, so it is
+    at least about 1e-9 and far below 1e15. Quotients of such sums cannot underflow or
+    overflow float64; subnormal inputs are outside the domain (found by Hypothesis).
+    """
 
     model: tuple[float, ...]
     baseline: tuple[float, ...]

@@ -91,3 +91,22 @@ evaluation spec". No real data exists, so no model has evidence.
   CDF-definition properties for every family, and the vector stream equal to the scalar
   stream bit for bit. The run metadata already records numpy and scipy versions in the
   platform fingerprint.
+
+## Addendum, task 14 (`negbin` decision gate)
+
+- **Decision: ship the Beta-NB posterior predictive** (`negbin_variant = "posterior"`, the
+  default). Plan B (`"plugin"`) stays available as a config variant and is not used by any
+  policy. Evidence, all synthetic (`docs/reports/negbin-verification-synthetic.md`,
+  `make report-negbin`):
+  - V5 (simulation-based calibration of the level posterior): chi-square p-values 0.97,
+    0.06 and 0.76 on three prior and data settings, 4,000 simulations each.
+  - V6 (next-day coverage under the stated process, 1,500 series per cell): every one of 18
+    cells (mean 0.7, 3, 15; dispersion 0.1, 0.6, 1.5; flat or weekly pattern) has all seven
+    hit rates within 4 binomial standard errors; worst z = +3.4.
+  - Plan B under-covers the 95% level in 6 of 9 cells (z down to -5.3), as expected from
+    ignoring level uncertainty.
+- **Known limits, documented rather than corrected:** at dispersion 1.5 the dispersion
+  estimate is 14-22% low and the lower levels are slightly over-hit (intervals a little
+  narrow), within tolerance. A level that doubles over the last 14 days gives large
+  under-coverage (z down to -32.5): stationarity (A2) is an assumption.
+- **No term was added to rescue the model.**

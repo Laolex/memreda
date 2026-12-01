@@ -115,6 +115,14 @@ class ModelConfig:
     naive_min_usable: int = 21
     naive_min_positive: int = 1
     naive_last_usable_within: int = 3
+    # negbin (design 4.4.4)
+    negbin_min_usable: int = 28
+    negbin_min_positive: int = 10
+    negbin_last_usable_within: int = 7
+    negbin_half_life_days: int = 28  # H_l of the exponential weights, calendar days
+    negbin_weekday_min_usable: int = 8  # per weekday, for seven groups instead of one
+    negbin_phi_max: Fraction = Fraction(10)
+    negbin_variant: str = "posterior"  # "posterior" (Beta-NB) or "plugin" (Plan B)
 
     def __post_init__(self) -> None:
         if self.seasonal_period < 1 or self.seasonal_extra_weeks < 0:
@@ -123,6 +131,12 @@ class ModelConfig:
             raise ValueError("pair and window counts must be at least 1")
         if not 0 < self.min_usable_fraction <= 1:
             raise ValueError("min_usable_fraction must be in (0, 1]")
+        if self.negbin_half_life_days < 1 or self.negbin_weekday_min_usable < 2:
+            raise ValueError("negbin half-life must be >= 1 day and weekday minimum >= 2")
+        if self.negbin_phi_max <= 0:
+            raise ValueError("negbin_phi_max must be > 0")
+        if self.negbin_variant not in {"posterior", "plugin"}:
+            raise ValueError("negbin_variant must be 'posterior' or 'plugin'")
 
     def canonical(self) -> dict[str, Any]:
         return {
@@ -140,4 +154,11 @@ class ModelConfig:
             "naive_min_usable": self.naive_min_usable,
             "naive_min_positive": self.naive_min_positive,
             "naive_last_usable_within": self.naive_last_usable_within,
+            "negbin_min_usable": self.negbin_min_usable,
+            "negbin_min_positive": self.negbin_min_positive,
+            "negbin_last_usable_within": self.negbin_last_usable_within,
+            "negbin_half_life_days": self.negbin_half_life_days,
+            "negbin_weekday_min_usable": self.negbin_weekday_min_usable,
+            "negbin_phi_max": _frac(self.negbin_phi_max),
+            "negbin_variant": self.negbin_variant,
         }

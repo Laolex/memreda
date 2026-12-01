@@ -181,7 +181,9 @@ def reference_bootstrap(
     )
 
 
-loss = st.floats(min_value=0.0, max_value=20.0, allow_nan=False, allow_infinity=False)
+# Real losses are 0 or at least ~1e-9 (6-decimal quantities, q9 levels); see SeriesLossPath.
+# Subnormal floats such as 5e-324 are outside that domain and make log or exp overflow.
+loss = st.one_of(st.just(0.0), st.floats(min_value=1e-9, max_value=20.0))
 
 
 @st.composite

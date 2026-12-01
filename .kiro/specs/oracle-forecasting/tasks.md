@@ -233,6 +233,36 @@ Updated as tasks complete. Findings that changed the specification are listed un
     integrand defines the endpoint limits itself. QAWS quadrature loses precision for
     large Beta exponents, so V1 uses it only for `b < 1` and plain adaptive quadrature
     otherwise. The families are not yet used by any model (tasks 14 and 15).
+- [x] **Task 14** (`negbin` and the derivation gate). `forecasting/domain/models/negbin.py`
+  (design 4.4.4): calendar-time weights, weekday groups when each weekday has at least 8 usable
+  days, moment dispersion with the leverage factor, Jeffreys level posterior, Beta-NB
+  predictive, Gamma-Poisson limit below `phi = 1e-6`, `heavy_tail_posterior` when `a <= 3`,
+  `degenerate_level`, Plan B behind `negbin_variant`. New `ModelConfig` fields and an
+  eligibility row (discrete only, 28 usable, 10 positive, primary only). Registered, but no
+  policy uses it yet: `slice_v0` is unchanged and `rule_v1` needs `tsb_empirical` (task 15).
+  `DayForecast` now holds any family.
+  - **Gate: passed, the posterior ships** (ADR 0007 addendum, task 14). V5 SBC p-values
+    0.97 / 0.06 / 0.76; V6 all 18 cells within 4 standard errors (worst +3.4); Plan B
+    under-covers the 95% level (z down to -5.3). Report:
+    `docs/reports/negbin-verification-synthetic.md` (`make report-negbin`, about 15 minutes).
+  - Tests: `tests/unit/test_forecast_negbin.py` (parameters by hand, weekday groups, Gamma-
+    Poisson limit, heavy tail, degenerate level, Plan B, eligibility, calendar weights),
+    `tests/property/test_forecast_negbin_properties.py` (dense versus sparse, translation,
+    censored invariance, totality on awkward inputs), `tests/property/test_negbin_verification.py`
+    (V5 with a negative control, V6 on three cells, Plan B and level-shift negative controls, V7).
+    Four faults added (position weights, no leverage factor, weakened heavy-tail guard,
+    posterior forgetting `r`); all caught.
+  - *Finding (V7):* the dispersion estimate is biased low at high dispersion (14-22% at
+    `phi = 1.5`) and often clamps to 0 at low volume (38-43% at mean 0.7, `phi = 0.1`).
+  - *Finding (open):* a weekday group with no sales at all is `degenerate_level` and fails
+    the whole model (14% of 56-day fits at mean 0.7, `phi = 1.5`). A store closed one day a
+    week with claimed zeros would never get `negbin`. Options (fall back to one group, or
+    treat a group of claimed zeros as zero demand that day) need a design decision; none is
+    implemented.
+  - *Finding (harness test):* Hypothesis reached subnormal losses (5e-324) in the bootstrap
+    fast-path test, where `log(model / baseline)` underflows. Real losses are 0 or at least
+    about 1e-9, so the domain is now stated on `SeriesLossPath` and the generator draws
+    from it; production code is unchanged.
 ## Delivery grouping
 
 | Delivery task | Spec tasks | Ends with | What exists afterwards |
