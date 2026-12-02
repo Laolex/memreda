@@ -23,7 +23,9 @@ from tests.property.test_forecast_baseline_properties import gappy_weekly
 from tests.property.test_forecast_negbin_properties import awkward
 
 CFG = ForecastConfig()
-MCFG = ModelConfig()
+# Windows are tested with fixed seeds in test_forecast_windows.py; here they would cost
+# 10,000 paths per Hypothesis example.
+MCFG = ModelConfig(windows=False)
 MODEL = TsbEmpirical()
 horizons = st.integers(1, 14)
 

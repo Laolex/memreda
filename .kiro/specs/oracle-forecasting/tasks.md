@@ -286,6 +286,31 @@ Updated as tasks complete. Findings that changed the specification are listed un
   - *Open:* the production policy `rule_v1` (design 4.3) is not implemented. Both new models
     are available but previews and backtests still use `slice_v0`; wiring `rule_v1` (with its
     series-class condition) needs a task, and should follow the task 17 checkpoint.
+- [x] **Task 16** (cumulative windows). `forecasting/domain/windows.py`
+  (`WindowDistribution`, type-1 quantiles of path sums, the tail-count rule, a per-path CDF
+  table sampler, a checked library quantile); `negbin_draws` / `negbin_windows` and
+  `tsb_draws` / `tsb_windows` (design 5.4, 4.4.5). `N = 10,000` paths; streams
+  `("win", "level", g)`, `("win", "day", h)`, `("win", "size", i)`, `("win", "size_boost", i)`.
+  `validate_result` checks windows (one per `k`, mean equal to the sum of daily means,
+  nondecreasing in `k`, dependence stated). Flag `window_mc`. Baselines keep no windows and
+  the preview reports `windows_unavailable_reason: no_joint_distribution`; the preview
+  response now carries `windows` (empty for baselines). `ModelConfig.windows` turns them off;
+  the evaluation harness does so. Output hash `fcast-output-v2` when windows exist.
+  - Tests: `tests/unit/test_forecast_windows.py` (the Bernoulli counterexample; one-day
+    window equal to the daily marginal within 4 Monte Carlo standard errors; analytic means;
+    nondecreasing in `k` and unchanged when `H` grows; seeds change windows and never daily
+    marginals; `negbin` and `tsb_empirical` moment oracles within 4 standard errors, with a
+    check that the `negbin` test tells shared from independent days; size uncertainty raises
+    the variance and keeps the mean; baselines and the off switch; kilogram sums). I-F10,
+    I-F17 and I-F19 are no longer deferred. Three faults added (one uniform reused for every
+    day, for each model; a day stream keyed by the horizon); all caught.
+  - *Measured* (development machine, synthetic series, one product): `negbin` with one group
+    83 ms at `H = 14`, 123 ms at 28; with seven weekday groups 0.5-0.65 s; at about 600 units a
+    day (library path) 0.85 s and 1.5 s; `tsb_empirical` with 3 sizes about 0.1 s, with 37
+    sizes about 0.75 s. Fine for single forecasts; a 20-product preview with these models
+    could take 10-30 s, which task 24 must address before `rule_v1` is wired in.
+  - *Finding:* scipy's `gammaincinv` cost varies about 4x with the uniforms drawn (35 ms to
+    140 ms per 10,000); a Newton inverse built on `gammainc` was slower, so it was not used.
 ## Delivery grouping
 
 | Delivery task | Spec tasks | Ends with | What exists afterwards |

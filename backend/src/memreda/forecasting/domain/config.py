@@ -133,6 +133,8 @@ class ModelConfig:
     tsb_prior_b: Fraction = Fraction(1, 2)
     tsb_max_sizes: int = 50  # K: the most recent positive sizes kept
     tsb_few_events: int = 10  # fewer positive days than this: few_demand_events
+    # cumulative windows (design 5.4); evaluation turns them off because it scores days only
+    windows: bool = True
 
     def __post_init__(self) -> None:
         if self.seasonal_period < 1 or self.seasonal_extra_weeks < 0:
@@ -184,4 +186,5 @@ class ModelConfig:
             "tsb_prior_b": _frac(self.tsb_prior_b),
             "tsb_max_sizes": self.tsb_max_sizes,
             "tsb_few_events": self.tsb_few_events,
+            "windows": self.windows,
         }

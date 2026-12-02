@@ -33,6 +33,7 @@ from memreda.forecasting.api import (
     DayForecast,
     ReasonCode,
     RoleResult,
+    WindowDistribution,
     fraction_to_decimal6,
 )
 
@@ -91,6 +92,18 @@ class DayForecastOut(BaseModel):
     derivation: dict[str, Any]
 
 
+class WindowOut(BaseModel):
+    """Cumulative demand over ``[origin + 1, origin + days]`` (design 5.4)."""
+
+    days: int
+    mean_base_qty: str  # the sum of the daily means
+    quantiles: dict[str, str]
+    method: str  # "mc_cumulative_samples"
+    mc_paths: int
+    dependence: str
+    unsupported_levels: list[str]
+
+
 class RoleOut(BaseModel):
     role: str
     outcome: str
@@ -106,6 +119,7 @@ class RoleOut(BaseModel):
     degraded: bool
     params: dict[str, Any]
     forecast: list[DayForecastOut]
+    windows: list[WindowOut]
     windows_unavailable_reason: str | None
     output_sha256: str | None
 
@@ -223,6 +237,20 @@ def _day(day: DayForecast) -> DayForecastOut:
     )
 
 
+def _window(window: WindowDistribution) -> WindowOut:
+    return WindowOut(
+        days=window.days,
+        mean_base_qty=decimal_str(window.mean_decimal),
+        quantiles={
+            label: decimal_str(q) for label, q in zip(LEVEL_LABELS, window.quantiles, strict=True)
+        },
+        method=window.method,
+        mc_paths=window.mc_paths,
+        dependence=window.dependence,
+        unsupported_levels=[str(fraction_to_decimal6(u)) for u in window.unsupported_levels],
+    )
+
+
 def _role(result: RoleResult, output_hash: str | None) -> RoleOut:
     reason = result.reason_code
     return RoleOut(
@@ -240,7 +268,10 @@ def _role(result: RoleResult, output_hash: str | None) -> RoleOut:
         degraded=result.degraded,
         params={} if result.result is None else dict(result.result.params),
         forecast=[] if result.result is None else [_day(d) for d in result.result.days],
-        windows_unavailable_reason=None if result.result is None else "no_joint_distribution",
+        windows=[] if result.result is None else [_window(w) for w in result.result.windows or ()],
+        windows_unavailable_reason=None
+        if result.result is None or result.result.windows is not None
+        else "no_joint_distribution",
         output_sha256=output_hash,
     )
 

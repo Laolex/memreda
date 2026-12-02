@@ -1850,6 +1850,8 @@ export interface components {
             };
             /** Forecast */
             forecast: components["schemas"]["DayForecastOut"][];
+            /** Windows */
+            windows: components["schemas"]["WindowOut"][];
             /** Windows Unavailable Reason */
             windows_unavailable_reason: string | null;
             /** Output Sha256 */
@@ -2144,6 +2146,28 @@ export interface components {
             input?: unknown;
             /** Context */
             ctx?: Record<string, never>;
+        };
+        /**
+         * WindowOut
+         * @description Cumulative demand over ``[origin + 1, origin + days]`` (design 5.4).
+         */
+        WindowOut: {
+            /** Days */
+            days: number;
+            /** Mean Base Qty */
+            mean_base_qty: string;
+            /** Quantiles */
+            quantiles: {
+                [key: string]: string;
+            };
+            /** Method */
+            method: string;
+            /** Mc Paths */
+            mc_paths: number;
+            /** Dependence */
+            dependence: string;
+            /** Unsupported Levels */
+            unsupported_levels: string[];
         };
     };
     responses: never;

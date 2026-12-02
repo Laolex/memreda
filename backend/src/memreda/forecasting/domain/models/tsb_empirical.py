@@ -16,12 +16,18 @@ the denominator of ``beta`` into integer counts, so the result does not depend o
 
 from __future__ import annotations
 
+import math
 from datetime import timedelta
 from decimal import Decimal
 from fractions import Fraction
 from typing import Any, ClassVar
 
+import numpy as np
+from numpy.typing import NDArray
+from scipy.special import betaincinv, gammaincinv
+
 from memreda.core.random import RandomSource
+from memreda.core.random_np import uniform_array
 from memreda.forecasting.domain.config import ModelConfig
 from memreda.forecasting.domain.distributions import Empirical
 from memreda.forecasting.domain.eligibility import basic_reasons, matrix
@@ -34,6 +40,12 @@ from memreda.forecasting.domain.models.base import (
 )
 from memreda.forecasting.domain.quantiles import LEVELS, InvalidDistribution, fraction_to_decimal6
 from memreda.forecasting.domain.series import SeriesProfile, SeriesView
+from memreda.forecasting.domain.windows import (
+    MC_PATHS,
+    WindowDistribution,
+    to_units,
+    windows_from_paths,
+)
 
 
 def occurrence_counts(view: SeriesView, alpha: Fraction) -> tuple[Fraction, Fraction]:
@@ -85,7 +97,6 @@ class TsbEmpirical:
         cfg: ModelConfig,
         rng: RandomSource,
     ) -> ForecastResult | ModelFailure:
-        del rng  # daily marginals are exact; windows (task 16) use the streams
         s1, s0 = occurrence_counts(view, cfg.tsb_alpha)
         a_p, b_p = cfg.tsb_prior_a + s1, cfg.tsb_prior_b + s0
         p_tilde = a_p / (a_p + b_p)
@@ -121,4 +132,82 @@ class TsbEmpirical:
             "max_sizes": cfg.tsb_max_sizes,
             "p_tilde": str(fraction_to_decimal6(p_tilde)),
         }
-        return ForecastResult(days, params, frozenset(flags))
+        if not cfg.windows:
+            return ForecastResult(days, params, frozenset(flags))
+        kappa = effective_sizes(n_sizes, cfg.tsb_beta)
+        try:
+            windows = tsb_windows(daily, (a_p, b_p), kappa, days, rng, discrete=view.is_discrete)
+        except (InvalidDistribution, FloatingPointError) as exc:
+            return ModelFailure("numeric_error", f"window simulation: {exc}")
+        flags.add("window_mc")
+        return ForecastResult(days, params, frozenset(flags), windows)
+
+
+DEPENDENCE = (
+    "All days share the occurrence probability p ~ Beta(a_p, b_p) and the size weights "
+    "pi ~ Dirichlet(kappa * omega), drawn once per path; given them, days are independent."
+)
+
+
+def effective_sizes(n_events: int, beta: Fraction) -> float:
+    """``kappa = 1 / sum omega_j^2`` over the event weights ``omega_j ~ (1 - beta)^j``."""
+    keep = float(1 - beta)
+    weights = [keep**j for j in range(n_events)]
+    total = math.fsum(weights)
+    return total * total / math.fsum(w * w for w in weights)
+
+
+def tsb_draws(
+    daily: ZeroInflatedEmpirical,
+    posterior: tuple[Fraction, Fraction],
+    kappa: float,
+    days: tuple[DayForecast, ...],
+    rng: RandomSource,
+    *,
+    discrete: bool,
+    n: int = MC_PATHS,
+) -> NDArray[np.int64]:
+    """Design 4.4.5, cumulative demand: shared ``(p_j, pi_j)`` per path, one uniform per day."""
+    a_p, b_p = (float(x) for x in posterior)
+    sizes = daily.sizes
+    omega = np.array([c / sizes.total for c in sizes.counts], dtype=np.float64)
+    conc = kappa * omega
+    with np.errstate(over="raise", invalid="raise", divide="ignore", under="ignore"):
+        p = betaincinv(a_p, b_p, uniform_array(rng.spawn("win", "level", 0), 0, n))
+        log_g = np.empty((n, len(conc)))
+        for i, c in enumerate(conc):  # Gamma(c) = Gamma(c + 1) * U^(1/c), in log space
+            g = gammaincinv(c + 1.0, uniform_array(rng.spawn("win", "size", i), 0, n))
+            boost = np.log(uniform_array(rng.spawn("win", "size_boost", i), 0, n)) / c
+            log_g[:, i] = np.log(g) + boost
+        log_g -= log_g.max(axis=1, keepdims=True)
+        pi = np.exp(log_g)
+        cum = np.cumsum(pi / pi.sum(axis=1, keepdims=True), axis=1)
+        values = to_units(np.array([float(v) for v in sizes.values]), discrete=discrete)
+        draws = np.empty((n, len(days)), dtype=np.int64)
+        for col, day in enumerate(days):
+            u = uniform_array(rng.spawn("win", "day", day.horizon_step), 0, n)
+            sale = u > 1.0 - p
+            level = (u - (1.0 - p)) / np.where(sale, p, 1.0)
+            index = np.minimum((cum < level[:, None]).sum(axis=1), len(conc) - 1)
+            draws[:, col] = np.where(sale, values[index], 0)
+    if not np.all(np.isfinite(p)) or not np.all(np.isfinite(cum)):
+        raise InvalidDistribution("numeric_error", "non-finite window parameters")
+    return draws
+
+
+def tsb_windows(
+    daily: ZeroInflatedEmpirical,
+    posterior: tuple[Fraction, Fraction],
+    kappa: float,
+    days: tuple[DayForecast, ...],
+    rng: RandomSource,
+    *,
+    discrete: bool,
+    n: int = MC_PATHS,
+) -> tuple[WindowDistribution, ...]:
+    return windows_from_paths(
+        tsb_draws(daily, posterior, kappa, days, rng, discrete=discrete, n=n),
+        daily_means=[d.distribution.mean_exact() for d in days],
+        scale=1 if discrete else 10**6,
+        dependence=DEPENDENCE,
+    )

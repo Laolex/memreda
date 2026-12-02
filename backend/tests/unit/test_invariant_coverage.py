@@ -17,10 +17,7 @@ DEFERRED = {
     "I-L2": "advisory: no outbound ordering integration exists to test",
     "I-L5": "replay is not implemented yet (ADR 0001)",
     "I-F6": "forecast persistence: oracle-forecasting task 18",
-    "I-F10": "cumulative windows: oracle-forecasting task 16",
     "I-F15": "the value_kind database constraint: oracle-forecasting task 18",
-    "I-F17": "cumulative windows: oracle-forecasting task 16",
-    "I-F19": "cumulative windows: oracle-forecasting task 16",
 }
 
 

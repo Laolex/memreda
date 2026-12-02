@@ -63,16 +63,19 @@ def _iso(value: date) -> str:
 
 # ---------------------------------------------------------------- output, config, content
 OUTPUT_FORMAT = "fcast-output-v1"
+OUTPUT_FORMAT_WINDOWS = "fcast-output-v2"  # v1 plus one "w" line per window
 CONTENT_FORMAT = "fcast-content-v1"
 
 
 def output_sha256(result: ForecastResult, *, model_id: str, model_version: str) -> str:
     """SHA-256 of one model's forecast: quantiles and mean as exact text, plus each day's spec.
 
-    Windows are not part of the baselines (design 5.4). When windows exist this format gains a
-    successor (``fcast-output-v2``); changing this encoding invalidates stored hashes.
+    Baselines have no windows (design 5.4) and keep ``fcast-output-v1`` exactly. A result with
+    windows is ``fcast-output-v2``: the same lines plus one per window. Changing either
+    encoding invalidates stored hashes.
     """
-    lines: list[object] = [["hdr", OUTPUT_FORMAT, model_id, model_version, QUANTILE_GRID_ID]]
+    fmt = OUTPUT_FORMAT if result.windows is None else OUTPUT_FORMAT_WINDOWS
+    lines: list[object] = [["hdr", fmt, model_id, model_version, QUANTILE_GRID_ID]]
     for day in result.days:
         mean = decimal_str(fraction_to_decimal6(day.distribution.mean_exact()))
         lines.append(
@@ -85,6 +88,8 @@ def output_sha256(result: ForecastResult, *, model_id: str, model_version: str) 
                 day.spec(),
             ]
         )
+    for window in result.windows or ():
+        lines.append(["w", window.spec()])
     return sha256_lines(lines)
 
 

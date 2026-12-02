@@ -11,6 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from decimal import Decimal
+from fractions import Fraction
 from typing import Any, ClassVar, Protocol
 
 from memreda.core.random import RandomSource
@@ -24,6 +25,7 @@ from memreda.forecasting.domain.quantiles import (
     check_quantiles,
 )
 from memreda.forecasting.domain.series import SeriesProfile, SeriesView
+from memreda.forecasting.domain.windows import WindowDistribution
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,7 +70,7 @@ class ForecastResult:
     params: dict[str, Any]
     flags: frozenset[str]
     # Cumulative windows need a joint distribution; the baselines define none (R10.4).
-    windows: None = None
+    windows: tuple[WindowDistribution, ...] | None = None
 
 
 class ForecastModel(Protocol):
@@ -109,3 +111,27 @@ def validate_result(
             support = day.distribution.values
             if not support[0] <= day.distribution.mean_exact() <= support[-1]:
                 raise InvalidDistribution("mean_outside_support")
+    if result.windows is not None:
+        validate_windows(result, horizon=horizon, is_discrete=is_discrete)
+
+
+def validate_windows(result: ForecastResult, *, horizon: int, is_discrete: bool) -> None:
+    """I-F10 (mean is the sum of daily means), I-F17 (dependence stated), I-F19 (nondecreasing
+    in ``k``), plus the per-window quantile contract."""
+    windows = result.windows or ()
+    if [w.days for w in windows] != list(range(1, horizon + 1)):
+        raise InvalidDistribution("window_lengths", "one window per length 1..H")
+    total = Fraction(0)
+    previous: tuple[Decimal, ...] | None = None
+    for window, day in zip(windows, result.days, strict=True):
+        check_quantiles(window.quantiles, is_discrete=is_discrete)
+        total += day.distribution.mean_exact()
+        if window.mean != total:
+            raise InvalidDistribution("window_mean", f"k={window.days}: not the sum of days")
+        if not window.dependence or window.mc_paths < 1:
+            raise InvalidDistribution("window_method", "dependence and path count are required")
+        if previous is not None and any(
+            a > b for a, b in zip(previous, window.quantiles, strict=True)
+        ):
+            raise InvalidDistribution("window_not_monotone", f"k={window.days}")
+        previous = window.quantiles

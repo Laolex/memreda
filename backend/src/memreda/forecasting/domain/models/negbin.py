@@ -22,11 +22,18 @@ Only usable days are read, with their dates (I-F7); masked days have no value an
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Any, ClassVar
 
+import numpy as np
+from numpy.typing import NDArray
+from scipy import stats
+from scipy.special import betaincinv, gammaincinv, gammaln
+
 from memreda.core.random import RandomSource
+from memreda.core.random_np import uniform_array
 from memreda.forecasting.domain.config import ModelConfig
 from memreda.forecasting.domain.eligibility import basic_reasons, matrix
 from memreda.forecasting.domain.families import (
@@ -42,6 +49,16 @@ from memreda.forecasting.domain.models.base import (
 )
 from memreda.forecasting.domain.quantiles import InvalidDistribution, unsupported_levels
 from memreda.forecasting.domain.series import SeriesProfile, SeriesView
+from memreda.forecasting.domain.windows import (
+    MC_PATHS,
+    TABLE_MAX_COLUMNS,
+    TABLE_TAIL,
+    TablePpf,
+    WindowDistribution,
+    count_ppf,
+    to_units,
+    windows_from_paths,
+)
 
 PHI_ZERO = 1e-6  # below this the Gamma-Poisson limit is used (design 4.4.4)
 MIN_LEVEL = 1e-6  # a group mean below this is degenerate_level (design 5.5)
@@ -175,7 +192,7 @@ class NegBin:
         cfg: ModelConfig,
         rng: RandomSource,
     ) -> ForecastResult | ModelFailure:
-        del rng, profile  # the daily marginals are analytic; windows (task 16) use streams
+        del profile  # the daily marginals are analytic; windows use the streams of rng
         pairs = [(day, float(value)) for day, value in view.usable()]
         try:
             fit = fit_negbin(
@@ -216,7 +233,14 @@ class NegBin:
             "half_life_days": cfg.negbin_half_life_days,
             "n_usable": len(pairs),
         }
-        return ForecastResult(days, params, frozenset(flags))
+        if not cfg.windows:
+            return ForecastResult(days, params, frozenset(flags))
+        try:
+            windows = negbin_windows(days, rng)
+        except (InvalidDistribution, FloatingPointError) as exc:
+            return ModelFailure("numeric_error", f"window simulation: {exc}")
+        flags.add("window_mc")
+        return ForecastResult(days, params, frozenset(flags), windows)
 
 
 def _predictive(
@@ -257,3 +281,90 @@ def _predictive(
         return posterior, {**base, "branch": "beta_nb", "r": repr(r), "a": repr(a), "b": repr(b)}
     except InvalidDistribution as exc:
         return ModelFailure(_FAMILY_FAILURES.get(exc.code, "numeric_error"), str(exc))
+
+
+DaySampler = Callable[[NDArray[np.float64]], NDArray[np.float64]]
+
+DEPENDENCE = {
+    "beta_nb": "Days of one weekday group share that group's level p_g, drawn once per path "
+    "(groups are independent); given p_g, days are independent NB(r, p_g).",
+    "gamma_poisson": "Days of one weekday group share that group's rate, drawn once per path "
+    "(groups are independent); given the rate, days are independent Poisson.",
+    "plugin_nb2": "Days are independent NB2 with the estimated level and dispersion; level "
+    "uncertainty is ignored (Plan B).",
+}
+
+
+def _nb_sampler(r: float, p: NDArray[np.float64]) -> DaySampler:
+    """Inverse transform of ``NB(r, p_j)`` per path (``p`` may hold one value for all paths)."""
+    columns = int(stats.nbinom.ppf(1 - TABLE_TAIL, r, float(p.min()))) + 2
+
+    def library(u: NDArray[np.float64], mask: Any = slice(None)) -> NDArray[np.float64]:
+        sub = p if p.size == 1 else p[mask]
+        return count_ppf(u, stats.nbinom.ppf, stats.nbinom.cdf, r, sub)
+
+    if columns > TABLE_MAX_COLUMNS:
+        return library
+    log_p, log_q = np.log(p)[:, None], np.log1p(-p)[:, None]
+    return TablePpf(
+        lambda k: gammaln(k + r) - gammaln(r) - gammaln(k + 1) + r * log_p + k * log_q,
+        columns,
+        library,
+    )
+
+
+def _poisson_sampler(lam: NDArray[np.float64]) -> DaySampler:
+    columns = int(stats.poisson.ppf(1 - TABLE_TAIL, float(lam.max()))) + 2
+
+    def library(u: NDArray[np.float64], mask: Any = slice(None)) -> NDArray[np.float64]:
+        return count_ppf(u, stats.poisson.ppf, stats.poisson.cdf, lam[mask])
+
+    if columns > TABLE_MAX_COLUMNS:
+        return library
+    log_lam = np.log(lam)[:, None]
+    return TablePpf(lambda k: k * log_lam - lam[:, None] - gammaln(k + 1), columns, library)
+
+
+def group_sampler(dist: AnyDistribution, branch: str, stream: RandomSource, n: int) -> DaySampler:
+    """Draw the group's shared parameter once per path; return a day sampler ``u -> y``."""
+    if branch == "beta_nb":
+        if not isinstance(dist, BetaNegativeBinomial):
+            raise InvalidDistribution("window_branch", "beta_nb needs a BetaNegativeBinomial")
+        u = uniform_array(stream, 0, n)
+        return _nb_sampler(dist.r, np.clip(betaincinv(dist.a, dist.b, u), 1e-12, 1 - 1e-12))
+    if not isinstance(dist, GammaPoissonNB):
+        raise InvalidDistribution("window_branch", f"{branch} needs a GammaPoissonNB")
+    if branch == "gamma_poisson":
+        lam = gammaincinv(dist.shape, uniform_array(stream, 0, n)) / dist.rate
+        return _poisson_sampler(np.maximum(lam, 1e-300))
+    return _nb_sampler(dist.shape, np.array([dist.rate / (dist.rate + 1)]))
+
+
+def negbin_draws(
+    days: tuple[DayForecast, ...], rng: RandomSource, n: int = MC_PATHS
+) -> NDArray[np.int64]:
+    """``N x H`` daily draws on shared group levels, one group at a time (one table in memory)."""
+    draws = np.empty((n, len(days)), dtype=np.int64)
+    by_group: dict[int, list[int]] = {}
+    for col, day in enumerate(days):
+        by_group.setdefault(int(day.derivation["group"]), []).append(col)
+    with np.errstate(over="raise", invalid="raise", divide="ignore", under="ignore"):
+        for group, cols in sorted(by_group.items()):
+            first = days[cols[0]]
+            stream = rng.spawn("win", "level", group)
+            sampler = group_sampler(first.distribution, first.derivation["branch"], stream, n)
+            for col in cols:
+                u = uniform_array(rng.spawn("win", "day", days[col].horizon_step), 0, n)
+                draws[:, col] = to_units(sampler(u), discrete=True)
+    return draws
+
+
+def negbin_windows(
+    days: tuple[DayForecast, ...], rng: RandomSource, n: int = MC_PATHS
+) -> tuple[WindowDistribution, ...]:
+    return windows_from_paths(
+        negbin_draws(days, rng, n),
+        daily_means=[d.distribution.mean_exact() for d in days],
+        scale=1,
+        dependence=DEPENDENCE[days[0].derivation["branch"]],
+    )

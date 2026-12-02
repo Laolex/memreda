@@ -83,7 +83,7 @@ def fixture_table(name: str, tokens: list[Any]) -> list[str]:
             p_shown = ""
             for beta in BETAS:
                 cfg = replace(
-                    ModelConfig(), tsb_alpha=alpha, tsb_beta=beta,
+                    ModelConfig(windows=False), tsb_alpha=alpha, tsb_beta=beta,
                     tsb_prior_a=Fraction(prior_a), tsb_prior_b=Fraction(prior_b),
                 )  # fmt: skip
                 d = run(tokens, cfg)

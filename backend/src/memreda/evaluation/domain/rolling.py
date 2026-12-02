@@ -21,7 +21,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
 from fractions import Fraction
 from itertools import pairwise
@@ -169,6 +169,7 @@ def evaluate_folds(
     origins = [f.origin for f in folds]
     if origins != sorted(set(origins)):
         raise ValueError("origins must be strictly increasing (I-E1)")
+    model_cfg = replace(model_cfg, windows=False)  # folds score daily marginals only
     targets: list[ScoredTarget] = []
     records: list[FoldRecord] = []
     unavailable: dict[str, dict[str, int]] = {m: defaultdict(int) for m in models}

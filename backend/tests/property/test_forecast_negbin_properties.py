@@ -10,7 +10,7 @@ from datetime import timedelta
 from typing import Any
 
 import pytest
-from hypothesis import given
+from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from memreda.core.random import CounterRandom
@@ -22,7 +22,9 @@ from tests.fixtures.synthetic.forecasting import ORIGIN, build
 from tests.property.test_forecast_baseline_properties import gappy_weekly
 
 CFG = ForecastConfig()
-MCFG = ModelConfig()
+# Windows are tested with fixed seeds in test_forecast_windows.py; here they would cost
+# 10,000 paths per Hypothesis example.
+MCFG = ModelConfig(windows=False)
 MODEL = NegBin()
 FAILURES = {"heavy_tail_posterior", "degenerate_level", "numeric_range", "numeric_error"}
 horizons = st.integers(1, 14)
@@ -117,3 +119,26 @@ def test_awkward_inputs_give_a_valid_forecast_or_a_typed_failure_never_nan(
     for day in result.days:
         assert all(q.is_finite() for q in day.quantiles())
         assert day.mean.is_finite()
+
+
+WITH_WINDOWS = ModelConfig()
+
+
+@pytest.mark.invariant("I-F13")
+@pytest.mark.invariant("I-F19")
+@settings(max_examples=20)
+@given(tokens=awkward(), horizon=st.integers(1, 7))
+def test_awkward_inputs_with_windows_give_valid_windows_or_a_typed_failure(
+    tokens: list[Any], horizon: int
+) -> None:
+    """Windows on (10,000 paths), so only 20 examples; validate_result checks the windows."""
+    series = build(tokens)
+    view, profile = series.view(), profile_series(series, CFG)
+    if not MODEL.eligibility(view, profile, horizon, WITH_WINDOWS).eligible:
+        return
+    result = MODEL.forecast(view, profile, horizon, WITH_WINDOWS, CounterRandom(2))
+    if isinstance(result, ModelFailure):
+        assert result.code in FAILURES, result
+        return
+    validate_result(result, origin=ORIGIN, horizon=horizon, is_discrete=True)
+    assert result.windows is not None

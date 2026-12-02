@@ -243,6 +243,33 @@ FAULTS = (
         ("tests/unit/test_forecast_tsb.py::test_occurrence_and_sizes_by_hand",),
     ),
     Fault(
+        "negbin window reuses one uniform for every day",
+        "forecasting/domain/models/negbin.py",
+        'u = uniform_array(rng.spawn("win", "day", days[col].horizon_step), 0, n)',
+        'u = uniform_array(rng.spawn("win", "day", 1), 0, n)',
+        (
+            "tests/unit/test_forecast_windows.py::test_negbin_window_moments_equal_the_shared_level_oracle",
+        ),
+    ),
+    Fault(
+        "tsb window reuses one uniform for every day",
+        "forecasting/domain/models/tsb_empirical.py",
+        'u = uniform_array(rng.spawn("win", "day", day.horizon_step), 0, n)',
+        'u = uniform_array(rng.spawn("win", "day", 1), 0, n)',
+        (
+            "tests/unit/test_forecast_windows.py::test_tsb_window_moments_equal_the_beta_binomial_oracle_with_fixed_sizes",
+        ),
+    ),
+    Fault(
+        "window day stream keyed by the horizon length",
+        "forecasting/domain/models/negbin.py",
+        'u = uniform_array(rng.spawn("win", "day", days[col].horizon_step), 0, n)',
+        'u = uniform_array(rng.spawn("win", "day", days[col].horizon_step, len(days)), 0, n)',
+        (
+            "tests/unit/test_forecast_windows.py::test_windows_grow_with_k_and_do_not_change_when_the_horizon_grows",
+        ),
+    ),
+    Fault(
         "a class B request answered with class A",
         "application/backtests.py",
         "        class_b = request.evidence_class is EvidenceClass.B_KNOWLEDGE_TIME_REPLAY",

@@ -86,6 +86,7 @@ from memreda.forecasting.domain.series import (
     profile_series,
     window_only_exposure,
 )
+from memreda.forecasting.domain.windows import WindowDistribution
 
 __all__ = [
     "CENTRAL_INTERVALS",
@@ -135,6 +136,7 @@ __all__ = [
     "SeriesView",
     "Severity",
     "TrainingSeries",
+    "WindowDistribution",
     "ZeroInflatedEmpirical",
     "all_history_exposure",
     "build_series",

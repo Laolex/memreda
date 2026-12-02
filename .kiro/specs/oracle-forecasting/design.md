@@ -861,6 +861,22 @@ means (linearity, I-F10), not the Monte Carlo mean.
 - Closed-form window variances (for `negbin`, §4.4.4; for `tsb_empirical` with fixed
   sizes) are **test oracles** and are not used to produce stored windows.
 
+*Implementation notes (task 16).*
+- `negbin`: one group at a time. A group's paths share `p_g`, so each path's NB CDF is
+  tabulated once (up to the `1 - 1e-7` quantile of the highest-mean path, at most 256
+  columns) and reused for every day of the group; `Q(u) = min{k : F(k) >= u}` is read from
+  the table. A draw beyond the table, or a group needing more columns, uses `nbinom.ppf`
+  checked against `nbinom.cdf`. Plan B has one shared table (independent days).
+- `tsb_empirical`: `kappa` is the effective number of size **events**,
+  `(sum w_j)^2 / sum w_j^2` over the event weights `(1 - beta)^j`, and the Dirichlet is over
+  the distinct sizes with parameters `kappa * omega_i`. The boost uniform `u'_i` has its own
+  stream `("win", "size_boost", i)`.
+- Sums are exact integers (whole units, or micro-units for continuous products).
+- `ModelConfig.windows` (recorded in the config hash) turns windows off; the evaluation
+  harness does so because it scores daily marginals only.
+- Output hash: results with windows use `fcast-output-v2` (v1 plus one line per window);
+  baselines keep `fcast-output-v1` unchanged.
+
 Analytic oracle for `negbin`, for `n_g` days of group `g` in the window:
 
 ```

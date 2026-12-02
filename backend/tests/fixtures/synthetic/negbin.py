@@ -83,7 +83,11 @@ def pit_study(process: Process, *, variant: str, n_series: int, seed: int) -> Pi
     forecast distribution is the true one; hit rates ``P(PIT <= p)`` are then binomial.
     """
     root = CounterRandom(seed)
-    model, cfg, fcfg = NegBin(), replace(ModelConfig(), negbin_variant=variant), ForecastConfig()
+    model, cfg, fcfg = (
+        NegBin(),
+        replace(ModelConfig(), negbin_variant=variant, windows=False),
+        ForecastConfig(),
+    )
     pits: list[float] = []
     failures: dict[str, int] = {}
     for i in range(n_series):

@@ -85,7 +85,9 @@ Reads need any role (a preview writes nothing). Response:
   `data_summary`, `history` (each date with `state`; masked days have
   `quantity_base_qty: null`, never `"0"`), `primary` and `baseline` (model, fallback chain,
   flags with severity and text, `forecast` per target date with nine quantiles, median and
-  mean as decimal strings, `output_sha256`), and `provenance` (`input_sha256`,
+  mean as decimal strings, `output_sha256`; `windows`: cumulative windows `k = 1..H` with
+  quantiles, analytic mean, `method`, `mc_paths` and `dependence` when the model defines
+  a joint distribution, else `[]` with `windows_unavailable_reason`), and `provenance` (`input_sha256`,
   `input_batch_ids` including coverage-claim batches, `series_seed`, exposure).
   A product that is not produced is **unknown demand**, not zero demand.
 - `comparison` (when `compare.origins > 0`): a class A rolling-origin report
