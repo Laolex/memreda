@@ -311,7 +311,7 @@ Updated as tasks complete. Findings that changed the specification are listed un
     could take 10-30 s, which task 24 must address before `rule_v1` is wired in.
   - *Finding:* scipy's `gammaincinv` cost varies about 4x with the uniforms drawn (35 ms to
     140 ms per 10,000); a Newton inverse built on `gammainc` was slower, so it was not used.
-- [x] **Task 17** (synthetic benchmark; implementation done, **checkpoint open**).
+- [x] **Task 17** (synthetic benchmark; **checkpoint closed: revise `rule_v1`**).
   `tests/fixtures/synthetic/benchmark.py` generates ten regimes, each with its true daily
   distribution (smooth, erratic, intermittent, lumpy, level shift, censored, gappy, new SKU,
   serially correlated, closed Sundays), runs all five models side by side through the class A
@@ -342,8 +342,11 @@ Updated as tasks complete. Findings that changed the specification are listed un
     - `seasonal_naive`, the `rule_v1` baseline, is worse than `historical_mean` in most regimes.
     - Median time per daily fit (windows off): `negbin` about 8 ms, `tsb_empirical` about 4 ms,
       baselines under 2 ms.
-  - **Checkpoint (human), open:** keep `rule_v1`, revise it, or reject it. Evidence relevant
-    to its clauses is in the report; the closed-weekday decision (task 14) bears on it.
+  - **Checkpoint (human), closed:** revise `rule_v1` (design 4.3, ADR 0007 addendum "task
+    17"): `negbin` for smooth discrete products only, else `historical_mean`; baseline
+    `historical_mean`, or `naive` when it is the primary; `tsb_empirical` and `seasonal_naive`
+    comparators only; no closure inferred; previews without windows until task 24.
+    Activation is task 20a, after persistence; `slice_v0` stays in production until then.
 ## Delivery grouping
 
 | Delivery task | Spec tasks | Ends with | What exists afterwards |
@@ -608,6 +611,12 @@ Updated as tasks complete. Findings that changed the specification are listed un
   - **Verify:** `make test-integration K="forecast_run"`
   - _Requirements: R12, R13_ · Depends on: 16, 18
 
+- [ ] 18-20 requirement (task 17 checkpoint): persistence is policy-agnostic. Stored runs keep
+  policy id, version and canonical definition; `fallback_chain` with every candidate of the
+  policy and its status (`selected`, `ineligible`, `failed`, `skipped`, `not_applicable`,
+  `not_tried`) and reasons; the data-gate, `model_ineligible` and `model_failure` reasons kept
+  apart; model config and provenance; `windows_unavailable_reason`. A test stores and replays a
+  run under a second, test-only policy to show nothing depends on `slice_v0`.
 - [ ] 20. Replay and HTTP API for runs
   - `verify` use case with tolerance classes, routers of design §9, OpenAPI, regenerated
     types, `docs/api-v1.md` entries now that they exist.
@@ -617,6 +626,16 @@ Updated as tasks complete. Findings that changed the specification are listed un
     no response contains a point forecast without its quantiles.
   - **Verify:** `make verify`
   - _Requirements: R12, R13.6, R18_ · Depends on: 19
+
+- [ ] 20a. Activate `rule_v1` (approved at the task 17 checkpoint)
+  - Implement the revised policy of design 4.3 (series-class condition, `not_applicable` and
+    `not_tried` chain entries, baseline rule, comparators), switch previews, runs and backtests
+    to it, and compute no windows in previews (`deferred_performance`).
+  - **Tests:** each clause of the rule on a series built for it; a closed-weekday series falls
+    back to `historical_mean` with `degenerate_level` recorded; the chain lists every candidate;
+    the baseline is never the primary; previews carry no windows and say why; stored runs
+    replay with policy `rule_v1`.
+  - _Requirements: R8_ · Depends on: 17, 20
 
 ## Milestone 5: evaluation persistence, scoring, calibration (delivery 10)
 

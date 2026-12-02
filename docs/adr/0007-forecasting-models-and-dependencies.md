@@ -110,3 +110,32 @@ evaluation spec". No real data exists, so no model has evidence.
   narrow), within tolerance. A level that doubles over the last 14 days gives large
   under-coverage (z down to -32.5): stationarity (A2) is an assumption.
 - **No term was added to rescue the model.**
+
+
+## Addendum, task 17 (policy checkpoint)
+
+- **Decision (human, at the task 17 checkpoint): revise `rule_v1`.** Evidence: the synthetic
+  benchmark `docs/reports/oracle-benchmark-synthetic.md` (code `e09a45b`, seed 17).
+  - Baseline: `historical_mean`, or `naive` when `historical_mean` is the primary. It was
+    `seasonal_naive`, which was worse than `historical_mean` in most regimes.
+  - Primary `negbin` only for discrete products of series class **smooth**. It was smooth and
+    erratic. On erratic, `negbin` and `historical_mean` were indistinguishable (loss / oracle
+    1.07 against 1.08, skill interval containing 0); multi-day windows alone are not a reason
+    to select a model. This is conservative, not a finding that `negbin` cannot model erratic
+    demand; revisit with real evidence.
+  - `tsb_empirical` is no longer a primary candidate. On intermittent and lumpy series it was
+    no better than `historical_mean`, and its 98% interval under-covered in 8 of 10 regimes
+    (a single day cannot exceed the largest size seen). It stays a comparator. Consequence:
+    intermittent and lumpy products have no multi-day windows; later inventory simulation
+    needs a joint model for slow movers (open).
+  - Closed weekdays: no closure is inferred; `negbin` fails with `degenerate_level` and the
+    series falls back to `historical_mean`, recorded.
+  - Previews compute no windows until task 24 (`deferred_performance`); the limit stays 20.
+- **Timing:** recorded now, activated after persistence (tasks 18 to 20) as task 20a.
+  `slice_v0` remains the production policy until then.
+- **Requirement on persistence:** it must not be designed around `slice_v0`. Stored runs keep
+  policy identity, version and definition, every candidate's status and reasons, the
+  distinction between insufficient evidence, ineligibility and fit failure, model config and
+  provenance, and why windows are absent.
+- **Evidence limits:** synthetic data only; five of ten regimes come from the family `negbin`
+  assumes. `params_default_unvalidated` stays until the evidence gate (task 25).

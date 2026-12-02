@@ -169,6 +169,11 @@ smooth, but the store is closed on Sundays (claimed zeros). 40 series x 8 origin
 
 ## Decision (human, not made by this report)
 
-- [ ] **Keep `rule_v1`** as specified (design 4.3).
-- [ ] **Revise** its selection rules or defaults (state which, and why).
-- [ ] **Reject** it: keep `slice_v0`.
+Recorded after generation, at the task 17 checkpoint (ADR 0007 addendum "task 17"):
+
+- [ ] Keep `rule_v1` as specified.
+- [x] **Revise**: `negbin` for smooth discrete products only, else `historical_mean`;
+  baseline `historical_mean`, or `naive` when it is the primary; `tsb_empirical` and
+  `seasonal_naive` comparators only; no closure inferred; previews without windows until
+  task 24. Activation after persistence (task 20a).
+- [ ] Reject it: keep `slice_v0`.

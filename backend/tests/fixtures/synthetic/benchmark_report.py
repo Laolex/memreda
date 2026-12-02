@@ -200,9 +200,8 @@ LIMITS = """## What this does not show
 
 DECISION = """## Decision (human, not made by this report)
 
-- [ ] **Keep `rule_v1`** as specified (design 4.3).
-- [ ] **Revise** its selection rules or defaults (state which, and why).
-- [ ] **Reject** it: keep `slice_v0`.
+The task 17 checkpoint decision and its reasons are recorded in ADR 0007 (addendum "task 17")
+and design 4.3. This report does not change them.
 """
 
 

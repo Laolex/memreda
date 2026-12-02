@@ -429,16 +429,33 @@ Structural reason codes: `unit_not_supported`, `too_few_usable_days`,
 `heavy_tail_posterior`, `degenerate_level`, `numeric_range`, `numeric_error`,
 `unexpected_error`.
 
-Policies. `rule_v1` (production target):
+Policies. `rule_v1` (production target; **revised and approved at the task 17
+checkpoint**, ADR 0007 addendum "task 17"; not active until task 20a):
 
 ```
 primary:
-  if unit discrete and class in {smooth, erratic} and negbin eligible -> negbin
-  elif tsb_empirical eligible                                           -> tsb_empirical
-  elif historical_mean eligible                                         -> historical_mean
+  if unit discrete and series class smooth and negbin eligible and its fit succeeds -> negbin
+  else historical_mean if eligible
+  else not produced (reason recorded)
 baseline:
-  seasonal_naive if eligible else historical_mean if eligible else none
+  naive if the primary is historical_mean, else historical_mean
+comparators (scored beside the primary in class A comparisons, never selected):
+  tsb_empirical, seasonal_naive
 ```
+
+- Closed weekdays: closure is never inferred. A weekday group of claimed zeros makes `negbin`
+  fail with `degenerate_level`; the series falls back to `historical_mean` and the failure is
+  recorded in the chain. Revisit when an operating calendar exists.
+- Every candidate the policy names appears in `fallback_chain` (design 4.5), so a stored run
+  shows which alternatives were eligible, not only the one selected.
+- Previews compute daily forecasts only and report `windows_unavailable_reason:
+  deferred_performance` until task 24 sets limits; the product limit stays 20.
+- `params_default_unvalidated` stays on every forecast: the benchmark is synthetic and partly
+  favourable to `negbin` by construction.
+
+The draft `rule_v1` before the checkpoint routed erratic series to `negbin`, intermittent
+series to `tsb_empirical`, and used `seasonal_naive` as the baseline. The synthetic benchmark
+(`docs/reports/oracle-benchmark-synthetic.md`) did not support those clauses.
 
 `slice_v0` (first slice, baselines only): the **primary** is `seasonal_naive` if eligible,
 else `historical_mean`. The **baseline role** is the simpler reference: `historical_mean`, else
@@ -754,7 +771,10 @@ exponentially weighted empirical distribution.
 
 The generator tries the policy's candidate list in order. For each candidate it
 records `(model_id, version, status, reason)` in `fallback_chain`, where `status`
-is `selected`, `ineligible`, or `failed`. The first eligible model that returns a
+is `selected`, `ineligible`, `failed`, `skipped` (same model as the primary),
+`not_applicable` (a policy condition is false, for example `rule:class_not_smooth`; the model
+was not asked), or `not_tried` (after the selected model; its eligibility is still evaluated and
+recorded, it is not fitted). Every candidate the policy names appears once. The first eligible model that returns a
 valid `ForecastResult` is `model_used`. If `model_used != requested_model`, the
 flag `fallback_used` (severity `degraded`) is set. A `ModelFailure` moves to the
 next candidate; the failure is stored. There is no retry, no parameter loosening,
@@ -1105,8 +1125,16 @@ forecast_series (
   input_sha256 char(64) NOT NULL, input_format text NOT NULL,   -- 'fcast-input-v1'
   input_batch_ids uuid[] NOT NULL, series_seed bigint NOT NULL,
   output_sha256 char(64),                              -- NOT NULL iff produced
+  windows_unavailable_reason text CHECK (windows_unavailable_reason IN
+    ('no_joint_distribution','deferred_performance','disabled_by_config')),
+                                                      -- NULL iff windows were stored
   value_kind text NOT NULL DEFAULT 'estimated' CHECK (value_kind = 'estimated'),
   UNIQUE (run_id, store_id, product_id, role) )
+-- Policy-agnostic by requirement (task 17 checkpoint): policy_id, policy_version and the
+-- policy's canonical definition (inside config, hashed in config_sha256) identify the rule;
+-- fallback_chain holds every candidate with its status and reasons (design 4.5); reason_code
+-- keeps the data-gate reasons (insufficient evidence), model_ineligible and model_failure
+-- apart. Nothing in the schema names slice_v0 or rule_v1.
 
 forecast_point (
   forecast_id uuid, tenant_id, target_date date, horizon_step smallint,
