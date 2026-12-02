@@ -16,7 +16,7 @@ UV_RUN   := cd $(BACKEND) && uv run --locked $(UV_ENV)
 PYTEST   := $(UV_RUN) pytest $(if $(K),-k "$(K)",) $(ARGS)
 COMPOSE  := docker compose
 
-.PHONY: help install env db-up db-down db-migrate test test-unit test-property report-negbin report-tsb \
+.PHONY: help install env db-up db-down db-migrate test test-unit test-property report-negbin report-tsb report-benchmark \
         test-integration measure-ingestion frontend-install frontend-check frontend-test frontend-e2e frontend-build seed-demo dev-api dev-ui lint format typecheck verify run
 
 help: ## List targets
@@ -80,6 +80,9 @@ report-negbin: ## Regenerate the synthetic negbin verification report (about 15 
 
 report-tsb: ## Regenerate the synthetic tsb_empirical sensitivity report (seconds)
 	cd backend && PYTHONPATH=. uv run --locked python -m tests.fixtures.synthetic.tsb_report
+
+report-benchmark: ## Regenerate the synthetic 5-model benchmark report (about 25 min; ARGS="--export DIR")
+	cd backend && PYTHONPATH=. uv run --locked python -m tests.fixtures.synthetic.benchmark_report $(ARGS)
 
 seed-demo: _require-env ## Create the labelled demonstration tenant (idempotent)
 	$(UV_RUN) python -m memreda.admin seed-demo

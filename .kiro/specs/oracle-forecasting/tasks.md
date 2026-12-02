@@ -311,6 +311,39 @@ Updated as tasks complete. Findings that changed the specification are listed un
     could take 10-30 s, which task 24 must address before `rule_v1` is wired in.
   - *Finding:* scipy's `gammaincinv` cost varies about 4x with the uniforms drawn (35 ms to
     140 ms per 10,000); a Newton inverse built on `gammainc` was slower, so it was not used.
+- [x] **Task 17** (synthetic benchmark; implementation done, **checkpoint open**).
+  `tests/fixtures/synthetic/benchmark.py` generates ten regimes, each with its true daily
+  distribution (smooth, erratic, intermittent, lumpy, level shift, censored, gappy, new SKU,
+  serially correlated, closed Sundays), runs all five models side by side through the class A
+  harness, and scores each against the true distribution ("loss / oracle", I-E8), with
+  coverage and Wilson verdicts, skill against `historical_mean` on common targets (block
+  bootstrap), reasons for folds not scored, and time per fit. `make report-benchmark` writes
+  `docs/reports/oracle-benchmark-synthetic.md` and `.json` (seed 17, 40 series per regime,
+  dataset SHA-256 per regime; `ARGS="--export DIR"` writes the datasets as labelled CSV) and
+  fails if a recovery check fails. `tests/property/test_benchmark_recovery.py` runs the checks
+  on five regimes at 6 series. The production policy is still `slice_v0`.
+  - Recovery checks (claims, not accuracy figures): no model beats the true distribution;
+    `negbin` does not under-cover where correctly specified; censored and missing targets are
+    reported apart; the level-shift negative control under-covers; the heavy-tail guard
+    refuses most lumpy folds. All pass.
+  - *Findings (synthetic only; the NB-generated regimes favour `negbin` by construction):*
+    - `negbin` is closest to the oracle in 8 of 10 regimes, with skill over `historical_mean`
+      above 0 (interval excludes 0) on smooth, censored, gappy, level shift, new SKU and
+      serially correlated (+0.12, the regime outside every model's assumptions). On erratic
+      the interval contains 0. It is calibrated (over-covering, as expected for whole units)
+      wherever the process is stationary.
+    - `negbin` is refused on 95% of lumpy folds (`heavy_tail_posterior`), 100% of
+      closed-Sunday folds (`degenerate_level`), 13% of new-SKU folds.
+    - `tsb_empirical` is never better than `historical_mean` on intermittent or lumpy series
+      (interval contains 0), is worse on the smooth-type regimes, and its 98% interval (and
+      on serially correlated also its 90%) under-covers in 8 regimes: a single day cannot
+      exceed the largest size seen (`size_support_limited`). It beats `historical_mean` only
+      after the level shift.
+    - `seasonal_naive`, the `rule_v1` baseline, is worse than `historical_mean` in most regimes.
+    - Median time per daily fit (windows off): `negbin` about 8 ms, `tsb_empirical` about 4 ms,
+      baselines under 2 ms.
+  - **Checkpoint (human), open:** keep `rule_v1`, revise it, or reject it. Evidence relevant
+    to its clauses is in the report; the closed-weekday decision (task 14) bears on it.
 ## Delivery grouping
 
 | Delivery task | Spec tasks | Ends with | What exists afterwards |
