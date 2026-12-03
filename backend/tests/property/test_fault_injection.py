@@ -270,16 +270,6 @@ FAULTS = (
         ),
     ),
     Fault(
-        "stored series read back in another order than requested",
-        "forecasting/persistence/repository.py",
-        "            .order_by(s.position)",
-        "            .order_by(s.id)",
-        (
-            "tests/integration/test_forecast_schema.py::test_a_run_of_a_test_only_policy_is_stored_and_read_back_exactly",
-        ),
-        needs_db=True,
-    ),
-    Fault(
         "a missing model_params stored as JSON null instead of SQL NULL",
         "forecasting/persistence/tables.py",
         '    Column("model_params", JSONB(none_as_null=True)),',
@@ -315,6 +305,15 @@ FAULTS = (
         "    if selected and chain[selected[0]].model_id != model_id:",
         "    if False:",
         ("tests/unit/test_forecast_records.py::test_chains_that_break_the_semantics_are_refused",),
+    ),
+    Fault(
+        "chain candidates compared as a set, not in order",
+        "forecasting/domain/policy.py",
+        "    if candidates is not None and ids != list(candidates):",
+        "    if candidates is not None and sorted(ids) != sorted(candidates):",
+        (
+            "tests/unit/test_forecast_records.py::test_a_chain_with_the_right_candidates_in_the_wrong_order_is_refused",
+        ),
     ),
     Fault(
         "a class B request answered with class A",

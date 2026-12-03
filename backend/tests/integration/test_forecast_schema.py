@@ -18,14 +18,19 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import Connection, Engine, insert, select, text
+from sqlalchemy import JSON, Connection, Engine, insert, select, text
 from sqlalchemy.exc import DBAPIError
 
 from memreda.core.clock import FixedClock
 from memreda.core.tenants import create_tenant
-from memreda.forecasting.domain.records import RunAlreadyExists, RunRecord
+from memreda.forecasting.domain.records import InvalidRecord, RunAlreadyExists, RunRecord
 from memreda.forecasting.persistence.repository import SqlForecastRunRepository
-from memreda.forecasting.persistence.tables import forecast_point, forecast_series, forecast_window
+from memreda.forecasting.persistence.tables import (
+    forecast_point,
+    forecast_run,
+    forecast_series,
+    forecast_window,
+)
 from tests.factories import T0
 from tests.fixtures.synthetic.forecast_records import (
     INELIGIBLE,
@@ -254,7 +259,7 @@ def test_points_that_break_the_quantile_contract_are_refused_by_the_database(
     record = with_first_point(full_run(shop), **changes)
     repo = SqlForecastRunRepository
     error = refused(
-        app_engine, shop["tenant"], lambda c: repo(c, shop["tenant"]).insert_run(record)
+        app_engine, shop["tenant"], lambda c: repo(c, shop["tenant"])._write_unchecked(record)
     )
     assert rule in error
     assert load(app_engine, shop["tenant"], record.id) is None
@@ -284,8 +289,9 @@ class RawEntry:
 
 
 def insert_refused(engine: Engine, tenant: UUID, record: RunRecord) -> str:
+    """Write without the Python validation, so the database is the one that must refuse."""
     repo = SqlForecastRunRepository
-    return refused(engine, tenant, lambda c: repo(c, tenant).insert_run(record))
+    return refused(engine, tenant, lambda c: repo(c, tenant)._write_unchecked(record))
 
 
 @pytest.mark.parametrize(
@@ -434,5 +440,172 @@ def test_rows_cannot_be_written_under_a_tenant_other_than_the_session_tenant(
     record = full_run(shop)
     # the session is the other tenant; the rows say the first tenant
     first = SqlForecastRunRepository
-    error = refused(app_engine, other, lambda c: first(c, shop["tenant"]).insert_run(record))
+    error = refused(app_engine, other, lambda c: first(c, shop["tenant"])._write_unchecked(record))
     assert "row-level security" in error
+
+
+# ---------------------------------------------------------------- task 18 review: NULL holes
+GOOD_ENTRY = {"model_id": "tsb_empirical", "version": "1", "status": "ineligible", "reasons": []}
+
+
+def drop(d: dict[str, Any], key: str) -> dict[str, Any]:
+    return {k: v for k, v in d.items() if k != key}
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        drop(GOOD_ENTRY, "status"),
+        GOOD_ENTRY | {"status": None},
+        GOOD_ENTRY | {"status": "maybe"},
+        GOOD_ENTRY | {"status": 3},
+        drop(GOOD_ENTRY, "model_id"),
+        GOOD_ENTRY | {"model_id": None},
+        drop(GOOD_ENTRY, "version"),
+        drop(GOOD_ENTRY, "reasons"),
+        GOOD_ENTRY | {"reasons": [None]},
+        GOOD_ENTRY | {"reasons": [1]},
+        "not an object",
+    ],
+    ids=[
+        "missing_status", "null_status", "unknown_status", "numeric_status", "missing_model_id",
+        "null_model_id", "missing_version", "missing_reasons", "null_reason", "numeric_reason",
+        "entry_not_object",
+    ],
+)  # fmt: skip
+def test_a_not_produced_series_with_a_malformed_chain_entry_is_refused_by_raw_sql(
+    app_engine: Engine, api: Api, shop: dict[str, Any], stored: RunRecord, entry: Any
+) -> None:
+    """The case 0006 let through: for a not-produced series no entry is selected, so a NULL
+    status test used to fall through every branch and the chain passed."""
+    not_produced = stored.series[2]
+    assert not_produced.outcome == "not_produced"
+    chain_json = [entry, {**GOOD_ENTRY, "model_id": "historical_mean"}]
+    extra = UUID(api.product(f"SKU-{uuid4().hex[:8]}"))
+    error = refused(app_engine, shop["tenant"], lambda c: copy_row(
+        c, forecast_series, forecast_series.c.id == not_produced.id,
+        id=uuid4(), product_id=extra, position=90, fallback_chain=chain_json))  # fmt: skip
+    assert "ck_forecast_series_chain" in error
+
+
+def test_the_same_raw_sql_copy_with_a_well_formed_chain_reaches_the_commit_check(
+    app_engine: Engine, api: Api, shop: dict[str, Any], stored: RunRecord
+) -> None:
+    """Control for the test above: a valid chain passes the row CHECK, so the copy is refused
+    only by completeness at commit (the run would gain a series)."""
+    not_produced = stored.series[2]
+    extra = UUID(api.product("SKU-CONTROL"))
+    chain_json = [GOOD_ENTRY, {**GOOD_ENTRY, "model_id": "historical_mean"}]
+    error = refused(app_engine, shop["tenant"], lambda c: copy_row(
+        c, forecast_series, forecast_series.c.id == not_produced.id,
+        id=uuid4(), product_id=extra, position=91, fallback_chain=chain_json))  # fmt: skip
+    assert "ck_forecast_series_chain" not in error
+    assert "primary series do not match" in error
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        {},
+        None,  # stored as JSON null
+        {"model": {}},
+        {"policy": None},
+        {"policy": "test_tsb_first"},
+        "policy",
+    ],
+    ids=["empty_object", "json_null", "no_policy", "null_policy", "policy_not_object", "string"],
+)
+def test_a_run_without_a_policy_definition_is_refused_by_raw_sql(
+    app_engine: Engine, shop: dict[str, Any], stored: RunRecord, config: Any
+) -> None:
+    error = refused(app_engine, shop["tenant"], lambda c: copy_row(
+        c, forecast_run, forecast_run.c.id == stored.id,
+        id=uuid4(), client_request_id=uuid4(), config=config))  # fmt: skip
+    assert "ck_forecast_run_policy_in_config" in error
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda p: drop(p, "version"),
+        lambda p: drop(p, "policy_id"),
+        lambda p: p | {"version": None},
+        lambda p: p | {"policy_id": 1},
+        lambda p: p | {"version": "2"},
+        lambda p: drop(p, "primary_candidates"),
+        lambda p: drop(p, "baseline_candidates"),
+        lambda p: p | {"primary_candidates": []},
+        lambda p: p | {"primary_candidates": ["tsb_empirical", None]},
+        lambda p: p | {"baseline_candidates": "historical_mean"},
+    ],
+    ids=[
+        "missing_version", "missing_policy_id", "null_version", "numeric_policy_id",
+        "other_version", "missing_primary_list", "missing_baseline_list", "empty_primary_list",
+        "null_candidate", "list_not_array",
+    ],
+)  # fmt: skip
+def test_a_policy_definition_that_is_incomplete_or_not_this_runs_is_refused(
+    app_engine: Engine, shop: dict[str, Any], stored: RunRecord, change: Any
+) -> None:
+    config = stored.config | {"policy": change(dict(stored.config["policy"]))}
+    error = refused(app_engine, shop["tenant"], lambda c: copy_row(
+        c, forecast_run, forecast_run.c.id == stored.id,
+        id=uuid4(), client_request_id=uuid4(), config=config))  # fmt: skip
+    assert "ck_forecast_run_policy_in_config" in error
+
+
+def test_the_correct_policy_definition_is_accepted(
+    app_engine: Engine, shop: dict[str, Any]
+) -> None:
+    """Control: the same CHECK accepts a complete definition naming the run's policy."""
+    record = full_run(shop)
+    store(app_engine, shop["tenant"], record)
+    assert load(app_engine, shop["tenant"], record.id) == record
+
+
+def test_model_params_are_never_stored_as_json_null(
+    app_engine: Engine, shop: dict[str, Any]
+) -> None:
+    record = forced_first_series(full_run(shop), model_params=JSON.NULL)
+    assert "ck_forecast_series_params" in insert_refused(app_engine, shop["tenant"], record)
+
+
+# ---------------------------------------------------------------- task 18 review: chain order
+def reordered_primary(record: RunRecord) -> RunRecord:
+    """Product b's primary chain recorded as historical_mean, tsb_empirical: the same set as
+    the policy's candidates, in the wrong order."""
+    b = record.series[1]
+    swapped = chain(("historical_mean", SELECTED, ()), ("tsb_empirical", NOT_TRIED, ()))
+    return forced(record, series=(record.series[0], forced(b, fallback_chain=swapped),
+                                  *record.series[2:]))  # fmt: skip
+
+
+def test_a_chain_in_the_wrong_order_is_refused_before_any_sql(
+    app_engine: Engine, shop: dict[str, Any]
+) -> None:
+    record = reordered_primary(full_run(shop))
+    with pytest.raises(InvalidRecord, match="in order"), tx(app_engine, shop["tenant"]) as conn:
+        SqlForecastRunRepository(conn, shop["tenant"]).insert_run(record)
+    assert load(app_engine, shop["tenant"], record.id) is None
+
+
+def test_a_chain_in_the_wrong_order_is_refused_by_the_database_at_commit(
+    app_engine: Engine, shop: dict[str, Any]
+) -> None:
+    record = reordered_primary(full_run(shop))
+    error = insert_refused(app_engine, shop["tenant"], record)
+    assert "candidates in order" in error
+    assert load(app_engine, shop["tenant"], record.id) is None
+
+
+def test_a_baseline_chain_is_checked_against_the_baseline_candidates(
+    app_engine: Engine, shop: dict[str, Any]
+) -> None:
+    good = full_run(shop)
+    baseline = good.series[3]
+    assert baseline.role == "baseline"
+    primary_order = chain(("tsb_empirical", NOT_APPLICABLE, ("test",)),
+                          ("historical_mean", SELECTED, ()))  # fmt: skip
+    record = forced(good, series=(*good.series[:3], forced(baseline, fallback_chain=primary_order),
+                                  good.series[4]))  # fmt: skip
+    assert "candidates in order" in insert_refused(app_engine, shop["tenant"], record)

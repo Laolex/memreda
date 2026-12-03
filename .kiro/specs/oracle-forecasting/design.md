@@ -114,7 +114,7 @@ Checked in the repository at commit `19d1f9b`.
 | Supplier terms hold `lead_time_days_min/max`, pack size, MOQ, unit cost | catalog | Not used by forecasting. Informs `H` default of 14 only |
 | Sales rows may carry revenue and unit price (optional) | `0004` | Not used (no price history, product rule on back-filling) |
 | `core` has `Clock`, `FixedClock`, `DECIMAL_CONTEXT`. It has no `RandomSource`, no git SHA, no lockfile hash | `core/` | Task 2 adds them |
-| Module schemas `forecasting` and `evaluation` exist from migration 0001, empty | `0001` | Tables go in migration 0006 and 0007 |
+| Module schemas `forecasting` and `evaluation` exist from migration 0001, empty | `0001` | Tables go in migrations 0006 (and 0007, its hardening) and 0008 |
 | App role gets INSERT only via explicit GRANT; default is SELECT only | `0002` | Insert-only forecast tables need no trigger beyond the missing grant (plus a mutation-rejecting trigger as defence in depth, as for the ledger) |
 | Layers: `forecasting` above `ingestion` and `catalog`; `evaluation` above `forecasting`; `application` above all | `.importlinter` | Dependency direction is already enforced |
 | numpy, scipy, pandas are **not** installed | `pyproject.toml` | A new dependency decision (ADR 0007) |
@@ -1169,6 +1169,11 @@ rules hold without triggers; `forecast_run` has `run_flags`. The chain rules are
 `forecasting.chain_is_valid`. Completeness is a deferred constraint trigger
 (`forecasting.check_run_complete`) on runs and series. Windows also store `dependence` and
 `unsupported_levels`.
+Migration 0007 makes the JSON checks NULL-safe (a CHECK accepts NULL): every field is tested
+with `jsonb_typeof(...) IS [NOT] DISTINCT FROM`. The policy definition in `config` must carry
+`primary_candidates` and `baseline_candidates`; at commit each chain must list exactly the
+candidates of its role **in that order**, because order is fallback priority and the chain is
+the execution history of that policy.
 
 ### 7.2 Input hash (`fcast-input-v1`)
 
@@ -1210,7 +1215,7 @@ adapter broke), recomputes, and compares `output_sha256`. Result: `match`,
 `|diff| <= 1e-6` relative, integers exact), or `mismatch` with the first differing
 field. It writes nothing.
 
-### 7.5 Schema `evaluation` (migration 0007, sketch)
+### 7.5 Schema `evaluation` (migration 0008, sketch)
 
 `backtest` (config, `evidence_class` in `A_statistical_rolling_origin` or
 `B_knowledge_time_replay`, `K_eval` or the per-origin knowledge times, models,

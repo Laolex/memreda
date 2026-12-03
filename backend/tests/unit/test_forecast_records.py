@@ -80,3 +80,25 @@ def test_records_refuse_inconsistent_outcomes_windows_and_counts() -> None:
         run(uuid4(), (primary, baseline), policy_id="rule_v1")
     with pytest.raises(InvalidRecord, match="status"):
         run(uuid4(), (primary, baseline), status="completed_with_failures")
+
+
+def test_a_chain_with_the_right_candidates_in_the_wrong_order_is_refused() -> None:
+    """Order is fallback priority: the same set in another order is another execution history."""
+    swapped = chain(("historical_mean", SELECTED, ()), ("tsb_empirical", NOT_TRIED, ()))
+    with pytest.raises(InvalidChain, match="in order"):
+        validate_chain(swapped, produced=True, model_id="historical_mean",
+                       requested_model="historical_mean",
+                       candidates=TEST_TSB_FIRST.primary_candidates)  # fmt: skip
+    in_order = chain(("tsb_empirical", INELIGIBLE, ()), ("historical_mean", SELECTED, ()))
+    candidates = TEST_TSB_FIRST.primary_candidates
+    validate_chain(in_order, produced=True, model_id="historical_mean",
+                   requested_model="tsb_empirical", candidates=candidates)  # fmt: skip
+
+
+def test_a_run_record_checks_each_chain_against_its_own_policy_lists() -> None:
+    product = uuid4()
+    swapped = chain(("historical_mean", SELECTED, ()), ("tsb_empirical", NOT_TRIED, ()))
+    primary = series(product, model="historical_mean", fallback=swapped, with_windows=False)
+    baseline = series(product, role="baseline", model="historical_mean", with_windows=False)
+    with pytest.raises(InvalidRecord, match="primary chain"):
+        run(uuid4(), (primary, baseline))

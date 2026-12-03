@@ -72,6 +72,14 @@ class SqlForecastRunRepository:
 
     # ---------------------------------------------------------------- write
     def insert_run(self, run: RunRecord) -> None:
+        """Validate the whole record (policy, ordered chains, counts), then write it. The
+        database checks the same rules again; completeness at commit."""
+        run.validate()
+        self._write_unchecked(run)
+
+    def _write_unchecked(self, run: RunRecord) -> None:
+        """The SQL writes alone. Tests call it to show the database refuses what Python would
+        have refused first; production code always goes through ``insert_run``."""
         values = {f: getattr(run, f) for f in _RUN_FIELDS}
         values |= {"tenant_id": self._t, "quantile_grid": "q9-v1", "run_flags": list(run.run_flags)}
         try:

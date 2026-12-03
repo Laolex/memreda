@@ -132,12 +132,36 @@ class RunRecord:
     series: tuple[SeriesRecord, ...]
 
     def __post_init__(self) -> None:
-        policy = self.config.get("policy")
+        self.validate()
+
+    def validate(self) -> None:
+        """Every rule of a stored run that Python can check. The repository calls it again
+        before writing, because a record can be built around ``__post_init__``."""
+        policy = self.config.get("policy") if isinstance(self.config, dict) else None
         if not isinstance(policy, dict) or (policy.get("policy_id"), policy.get("version")) != (
             self.policy_id,
             self.policy_version,
         ):
             raise InvalidRecord("config.policy must be the canonical definition of this policy")
+        lists = {role: policy.get(f"{role}_candidates") for role in ("primary", "baseline")}
+        if (
+            not all(
+                isinstance(v, list) and all(isinstance(m, str) for m in v) for v in lists.values()
+            )
+            or not lists["primary"]
+        ):
+            raise InvalidRecord("config.policy must list its primary and baseline candidates")
+        for s in self.series:
+            try:
+                validate_chain(
+                    s.fallback_chain,
+                    produced=s.outcome == "produced",
+                    model_id=s.model_id,
+                    requested_model=s.requested_model,
+                    candidates=lists[s.role],
+                )
+            except ValueError as exc:
+                raise InvalidRecord(f"{s.role} chain of {s.product_id}: {exc}") from exc
         primaries = [s for s in self.series if s.role == "primary"]
         produced = {s.product_id for s in primaries if s.outcome == "produced"}
         baselines = [s for s in self.series if s.role == "baseline"]

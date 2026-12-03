@@ -388,6 +388,17 @@ Updated as tasks complete. Findings that changed the specification are listed un
     check that ignores the selected model); all caught.
   - *Not in this task:* creating runs from the pipeline (task 19) and replay (task 20). The
     full test-only-policy scenario, persisted from a run and replayed, is a task 20 test.
+  - **Review hardening (migration 0007).** A CHECK passes when its expression is NULL and a
+    PL/pgSQL `IF` with a NULL condition skips its branch, so in 0006 a chain entry without
+    `status` (for a not-produced series) and a run whose `config` had no `policy` were
+    accepted. 0007 makes every test NULL-safe, requires string reasons, forbids JSON-null
+    `model_params`, requires the policy definition to carry ordered `primary_candidates` and
+    `baseline_candidates` lists, and checks at commit that each chain lists exactly those
+    candidates **in order**. `validate_chain` compares in order (it compared sorted lists),
+    and `RunRecord.validate` checks every chain against its run's policy; the repository calls
+    it before writing. 30 raw-SQL cases added; with 0007 removed, 21 of them fail (the holes),
+    9 pass (cases 0006 already refused). One fault added (set comparison instead of order),
+    caught; a duplicated fault entry from task 18 removed.
 ## Delivery grouping
 
 | Delivery task | Spec tasks | Ends with | What exists afterwards |
@@ -680,7 +691,7 @@ Updated as tasks complete. Findings that changed the specification are listed un
 
 ## Milestone 5: evaluation persistence, scoring, calibration (delivery 10)
 
-- [ ] 21. Migration 0007 and stored backtests
+- [ ] 21. Migration 0008 and stored backtests
   - Evaluation tables of design §7.5, repositories, backtest endpoints for classes A and
     B, stored metrics, the L-E1 notice and `evidence_class` on every record.
   - **Tests (integration):** stored forecasts byte-identical before and after evaluation

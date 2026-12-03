@@ -307,7 +307,8 @@ def validate_chain(
     candidates: Sequence[str] | None = None,
 ) -> None:
     """The rules the database enforces (``forecasting.chain_is_valid``), plus, when the policy's
-    ``candidates`` are given, that each of them appears exactly once and nothing else does."""
+    ``candidates`` are given, that the chain lists exactly those candidates **in policy order**:
+    order is fallback priority, so the chain is an execution history, not a set."""
     if not chain:
         raise InvalidChain("empty chain")
     ids = [entry.model_id for entry in chain]
@@ -326,5 +327,7 @@ def validate_chain(
             raise InvalidChain(f"{entry.model_id}: not_tried exactly for entries after selection")
     if requested_model not in ids:
         raise InvalidChain("the requested model is not in the chain")
-    if candidates is not None and sorted(ids) != sorted(candidates):
-        raise InvalidChain("the chain must list every candidate of the policy exactly once")
+    if candidates is not None and ids != list(candidates):
+        raise InvalidChain(
+            f"the chain must list every candidate of the policy once, in order: {list(candidates)}"
+        )
