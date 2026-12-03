@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from typing import Any
+from uuid import UUID
+
 from alembic import command
 from alembic.config import Config
 from alembic.script import ScriptDirectory
@@ -48,3 +51,29 @@ def test_upgrade_downgrade_upgrade(
     command.upgrade(cfg, "head")
     assert _current_revision(migrator_engine) == head
     assert _schemas(migrator_engine) == MODULE_SCHEMAS
+
+
+def test_downgrading_0008_and_upgrading_again_keeps_stored_runs_intact(
+    db_settings: Settings, app_engine: Engine, migrated: None, api: Any
+) -> None:
+    """A downgrade must not destroy stored forecast evidence: a run with a series refused at
+    gate G0 (no input hash) survives 0008 -> 0007 -> 0008 with its request and content hashes."""
+    from memreda.forecasting.persistence.repository import SqlForecastRunRepository
+    from tests.fixtures.synthetic.forecast_records import NOT_EVALUATED, chain, run, series
+    from tests.integration.conftest import set_tenant
+
+    store, product = UUID(api.store()), UUID(api.product("SKU-G0"))
+    g0 = series(product, produced=False, reason_code="unsupported_input",
+                fallback=chain(*((m, NOT_EVALUATED, ("gate:unsupported_input",))
+                                 for m in ("tsb_empirical", "historical_mean"))),
+                input_sha256=None, data_summary=None, exposure=None, series_class=None)  # fmt: skip
+    record = run(store, (g0,))
+    with app_engine.connect() as conn, conn.begin():
+        set_tenant(conn, api.tenant_id)
+        SqlForecastRunRepository(conn, api.tenant_id).insert_run(record)
+    cfg = alembic_config(db_settings)
+    command.downgrade(cfg, "0007")
+    command.upgrade(cfg, "head")
+    with app_engine.connect() as conn, conn.begin():
+        set_tenant(conn, api.tenant_id)
+        assert SqlForecastRunRepository(conn, api.tenant_id).get_run(record.id) == record

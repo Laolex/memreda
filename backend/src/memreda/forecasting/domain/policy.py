@@ -46,8 +46,14 @@ class AttemptStatus(StrEnum):
     * ``SKIPPED``: not considered because it is the same model as the primary.
     * ``NOT_APPLICABLE``: a policy condition excluded it (for example the series class is not
       smooth); eligibility was not the reason and it was not fitted.
-    * ``NOT_TRIED``: after another candidate was selected; its eligibility may be recorded in
-      ``reasons`` but it was never fitted. Only allowed after the selected entry.
+    * ``NOT_TRIED``: eligible, but after another candidate was selected, so never fitted.
+      Only allowed after the selected entry.
+    * ``NOT_EVALUATED``: a data gate refused the series (insufficient or unusable evidence),
+      so the policy asked no model. All entries or none; only for a not-produced series.
+
+    After the selected entry nothing is fitted: later entries are ``not_tried``,
+    ``ineligible``, ``skipped`` or ``not_applicable``, never ``selected`` or ``failed``. Every
+    candidate of the role appears once, in policy order.
     """
 
     SELECTED = "selected"
@@ -56,6 +62,7 @@ class AttemptStatus(StrEnum):
     SKIPPED = "skipped"
     NOT_APPLICABLE = "not_applicable"
     NOT_TRIED = "not_tried"
+    NOT_EVALUATED = "not_evaluated"
 
 
 @dataclass(frozen=True, slots=True)
@@ -201,6 +208,7 @@ def _run_role(
             failed[model_id] = code
             continue
         chain.append(ChainEntry(model_id, model.version, AttemptStatus.SELECTED))
+        chain.extend(_after_selection(candidates[candidates.index(model_id) + 1 :], exclude, ctx))
         flags = base_flags | outcome.flags
         if model_id != requested:
             flags = flags | {"fallback_used"}
@@ -221,6 +229,26 @@ def _run_role(
     reason = ReasonCode.MODEL_FAILURE if failed else ReasonCode.MODEL_INELIGIBLE
     detail: dict[str, Any] = {"ineligible": ineligible, "failed": failed}
     return _not_produced(role, reason, detail, (), requested, tuple(chain), base_flags)
+
+
+def _after_selection(
+    rest: tuple[str, ...], exclude: frozenset[str], ctx: _Context
+) -> list[ChainEntry]:
+    """Candidates after the selected one: recorded with their eligibility, never fitted."""
+    entries: list[ChainEntry] = []
+    for model_id in rest:
+        model = ctx.registry[model_id]
+        if model_id in exclude:
+            entries.append(
+                ChainEntry(
+                    model_id, model.version, AttemptStatus.SKIPPED, ("same_model_as_primary",)
+                )
+            )
+            continue
+        verdict = model.eligibility(ctx.view, ctx.profile, ctx.horizon, ctx.cfg)
+        status = AttemptStatus.NOT_TRIED if verdict.eligible else AttemptStatus.INELIGIBLE
+        entries.append(ChainEntry(model_id, model.version, status, verdict.reasons))
+    return entries
 
 
 def run_model(
@@ -247,7 +275,11 @@ def run_model(
 
 
 def reject_series(
-    policy: Policy, gate: GateResult, series_flags: frozenset[str] = frozenset()
+    policy: Policy,
+    gate: GateResult,
+    series_flags: frozenset[str] = frozenset(),
+    *,
+    versions: Mapping[str, str],
 ) -> SeriesForecast:
     """A series that failed a data gate: unknown demand, no model runs (I-F11, I-F21).
 
@@ -261,7 +293,10 @@ def reject_series(
         dict(gate.detail),
         gate.contributing,
         policy.primary_candidates[0],
-        (),
+        tuple(
+            ChainEntry(m, versions[m], AttemptStatus.NOT_EVALUATED, (f"gate:{gate.reason.value}",))
+            for m in policy.primary_candidates
+        ),
         series_flags | {"params_default_unvalidated"},
     )
     return SeriesForecast(gate, primary, None)
@@ -280,7 +315,8 @@ def generate_for_series(
 ) -> SeriesForecast:
     """Run the gate result and the policy for one series. Total: always returns a result."""
     if gate.reason is not None:
-        return reject_series(policy, gate, profile.flags)
+        versions = {m: registry[m].version for m in policy.primary_candidates}
+        return reject_series(policy, gate, profile.flags, versions=versions)
 
     ctx = _Context(registry, series.view(), profile, horizon, model_cfg, rng)
     primary = _run_role(Role.PRIMARY, policy.primary_candidates, frozenset(), ctx)
@@ -322,9 +358,15 @@ def validate_chain(
     if selected and chain[selected[0]].model_id != model_id:
         raise InvalidChain("the selected candidate is not the series' model")
     after = selected[0] if selected else len(chain)
+    fitted = {AttemptStatus.SELECTED, AttemptStatus.FAILED}
     for i, entry in enumerate(chain):
-        if (entry.status is AttemptStatus.NOT_TRIED) != (i > after):
-            raise InvalidChain(f"{entry.model_id}: not_tried exactly for entries after selection")
+        if entry.status is AttemptStatus.NOT_TRIED and i < after:
+            raise InvalidChain(f"{entry.model_id}: not_tried only after the selected entry")
+        if i > after and entry.status in fitted:
+            raise InvalidChain(f"{entry.model_id}: nothing is fitted after the selected entry")
+    gated = [e.status is AttemptStatus.NOT_EVALUATED for e in chain]
+    if any(gated) and (not all(gated) or produced):
+        raise InvalidChain("not_evaluated is all entries of a not-produced series, or none")
     if requested_model not in ids:
         raise InvalidChain("the requested model is not in the chain")
     if candidates is not None and ids != list(candidates):

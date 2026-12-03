@@ -17,8 +17,12 @@ from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
-from memreda.forecasting.domain.policy import ChainEntry, validate_chain
+from memreda.forecasting.domain.policy import AttemptStatus, ChainEntry, validate_chain
 
+GATE_REASONS = frozenset(
+    {"unsupported_input", "cold_start", "stale_history", "censored_history",
+     "insufficient_history", "no_demand_observed"}
+)  # fmt: skip
 WINDOWS_UNAVAILABLE = frozenset(
     {"no_joint_distribution", "deferred_performance", "disabled_by_config"}
 )
@@ -57,7 +61,7 @@ class SeriesRecord:
     reason_code: str | None
     reason_detail: dict[str, Any]
     contributing_conditions: tuple[str, ...]
-    exposure: dict[str, Any]
+    exposure: dict[str, Any] | None  # None only when gate G0 could not build the series
     degraded: bool
     requested_model: str
     model_id: str | None
@@ -66,10 +70,10 @@ class SeriesRecord:
     fallback_chain: tuple[ChainEntry, ...]
     base_unit: str
     is_discrete: bool
-    series_class: str
-    data_summary: dict[str, Any]
+    series_class: str | None  # None only at gate G0
+    data_summary: dict[str, Any] | None  # None only at gate G0
     quality_flags: tuple[str, ...]
-    input_sha256: str
+    input_sha256: str | None  # None only at gate G0
     input_batch_ids: tuple[UUID, ...]
     series_seed: int
     output_sha256: str | None
@@ -90,6 +94,15 @@ class SeriesRecord:
             raise InvalidRecord("a produced series has a model and points; others have neither")
         if self.windows_unavailable_reason not in WINDOWS_UNAVAILABLE | {None}:
             raise InvalidRecord("unknown windows_unavailable_reason")
+        unbuilt = [
+            x is None for x in (self.input_sha256, self.data_summary, self.exposure,
+                                self.series_class)
+        ]  # fmt: skip
+        if any(unbuilt) and (not all(unbuilt) or self.reason_code != "unsupported_input"):
+            raise InvalidRecord("only a series refused at gate G0 lacks input, summary and class")
+        gated = any(e.status is AttemptStatus.NOT_EVALUATED for e in self.fallback_chain)
+        if gated != (self.reason_code in GATE_REASONS):
+            raise InvalidRecord("not_evaluated exactly when a data gate refused the series")
         has_windows = produced and self.windows_unavailable_reason is None
         if has_windows != bool(self.windows):
             raise InvalidRecord("windows are stored exactly when no unavailable reason is given")
@@ -128,7 +141,9 @@ class RunRecord:
     series_requested: int
     series_produced: int
     data_origin: str
-    run_sha256: str
+    request_sha256: str  # fcast-request-v1: what the client asked (design 7.2a)
+    content_sha256: str  # fcast-content-v1: preview equivalence (I-F22)
+    run_sha256: str  # fcast-run-v1: integrity of everything stored (design 7.2a)
     series: tuple[SeriesRecord, ...]
 
     def __post_init__(self) -> None:

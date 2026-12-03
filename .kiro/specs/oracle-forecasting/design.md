@@ -114,7 +114,7 @@ Checked in the repository at commit `19d1f9b`.
 | Supplier terms hold `lead_time_days_min/max`, pack size, MOQ, unit cost | catalog | Not used by forecasting. Informs `H` default of 14 only |
 | Sales rows may carry revenue and unit price (optional) | `0004` | Not used (no price history, product rule on back-filling) |
 | `core` has `Clock`, `FixedClock`, `DECIMAL_CONTEXT`. It has no `RandomSource`, no git SHA, no lockfile hash | `core/` | Task 2 adds them |
-| Module schemas `forecasting` and `evaluation` exist from migration 0001, empty | `0001` | Tables go in migrations 0006 (and 0007, its hardening) and 0008 |
+| Module schemas `forecasting` and `evaluation` exist from migration 0001, empty | `0001` | Tables go in migrations 0006 (hardened by 0007 and 0008) and 0009 |
 | App role gets INSERT only via explicit GRANT; default is SELECT only | `0002` | Insert-only forecast tables need no trigger beyond the missing grant (plus a mutation-rejecting trigger as defence in depth, as for the ledger) |
 | Layers: `forecasting` above `ingestion` and `catalog`; `evaluation` above `forecasting`; `application` above all | `.importlinter` | Dependency direction is already enforced |
 | numpy, scipy, pandas are **not** installed | `pyproject.toml` | A new dependency decision (ADR 0007) |
@@ -773,8 +773,11 @@ The generator tries the policy's candidate list in order. For each candidate it
 records `(model_id, version, status, reason)` in `fallback_chain`, where `status`
 is `selected`, `ineligible`, `failed`, `skipped` (same model as the primary),
 `not_applicable` (a policy condition is false, for example `rule:class_not_smooth`; the model
-was not asked), or `not_tried` (after the selected model; its eligibility is still evaluated and
-recorded, it is not fitted). Every candidate the policy names appears once. The first eligible model that returns a
+was not asked), `not_tried` (eligible, after the selected model, so never fitted), or
+`not_evaluated` (a data gate refused the series, so no model was asked; every entry or none).
+Every candidate of the role appears once, in policy order. After the selected entry nothing
+is fitted: later entries are `not_tried`, `ineligible` (with reasons), `skipped` or
+`not_applicable`, never `selected` or `failed` (revised at task 19; migration 0008). The first eligible model that returns a
 valid `ForecastResult` is `model_used`. If `model_used != requested_model`, the
 flag `fallback_used` (severity `degraded`) is set. A `ModelFailure` moves to the
 next candidate; the failure is stored. There is no retry, no parameter loosening,
@@ -1200,6 +1203,66 @@ ingestion encoding rule states.
 mean string, spec JSON). `run_sha256`: over header fields, `config_sha256`, and the
 ordered `(store, product, role, input_sha256, output_sha256)` list.
 
+### 7.2a Request identity and run integrity (task 19)
+
+Two hashes with different jobs. `request_sha256` decides whether two submissions are the same
+request; `run_sha256` covers what was stored. `content_sha256` (`fcast-content-v1`, above) is
+the preview-equivalence hash (I-F22). All three are stored on `forecast_run`.
+
+**canon-v1 values** (`core/canonical.py`, `canonical_value`). Every hashed value is first
+normalised so its JSON text is fully specified:
+
+| Python value | canon-v1 |
+|---|---|
+| `None`, `bool` | JSON `null`, `true`, `false` |
+| `int` | integer, \|n\| < 2^63, else refused |
+| `float` | **refused** (decimal text is implementation-defined) |
+| `Decimal` (finite) | string, `decimal_str`: no exponent, no trailing zeros, `"-0"` -> `"0"` |
+| `Fraction` | string `"numerator/denominator"`, lowest terms |
+| `str`, dict keys | Unicode NFC; keys must be strings and stay distinct after NFC |
+| `datetime` | timezone-aware only; UTC, `YYYY-MM-DDTHH:MM:SS.ffffffZ` |
+| `date` | `YYYY-MM-DD` |
+| `UUID` | lowercase, hyphenated |
+| `StrEnum` | its value |
+| `list`, `tuple` | array in order; sets refused |
+
+The text is then `canonical_json`: keys sorted by code point, no whitespace, every non-ASCII
+character escaped as `\uXXXX` (UTF-16 pairs above U+FFFF), no NaN. A hash is SHA-256 over
+one such JSON value per line, each followed by `\n` (`sha256_canonical_lines`). Changing any
+rule needs a new version (`canon-v2`) and new format names.
+
+**`fcast-request-v1`**: lines `["hdr","fcast-request-v1","canon-v1"]`, `["tenant", id]`,
+`["store", id]`, `["products", [ids in requested order]]`, `["origin", date]`,
+`["horizon", n]`, `["as_of", requested instant or null]`, `["seed", n]`,
+`["policy", policy_id]`. These are the request fields that change the computation, plus the
+tenant, as sent: `as_of` is what was requested, not the resolved knowledge time, and the
+product order is the order of the stored series. Server configuration is not included; it is
+recorded in the run (`config`, `config_sha256`), so a retry after a configuration change is
+still the same request and returns the stored run.
+
+**Idempotency.** Per tenant and `client_request_id`. Lookup before any computation: a stored
+run with the same `request_sha256` is returned (`created: false`); another fingerprint is 409
+`client_request_mismatch`. A key in another tenant is unrelated. When two submissions race,
+the unique constraint keeps one; the loser (unique violation, or its lock wait timing out)
+reads the winner and judges it by the same fingerprint rule.
+
+**`fcast-run-v1`**: lines `["hdr","fcast-run-v1","canon-v1"]`, `["run", {fields}]`, then for
+each series in request order `["s", position, {fields}]` followed by its points
+`["p", position, {fields}]` and windows `["w", position, {fields}]`. Included: every stored
+field of the run (store, client request id, origin, horizon, `as_of`, requested by, actor
+kind, policy id and version, `config` with the policy definition, `config_sha256`, seed, code
+version, lock hash, platform, run flags, status, counts, data origin, `request_sha256`,
+`content_sha256`) and of each series (product, role, outcome, reason and detail, contributing
+conditions, exposure, degraded, requested and selected model and version, model parameters,
+the fallback chain with statuses and reasons, unit, series class, data summary, quality flags,
+input hash and batch ids, series seed, output hash, windows reason), point (target date,
+step, nine quantiles, mean, distribution spec) and window (length, quantiles, mean, method,
+paths, dependence, unsupported levels). Excluded: `run_sha256` itself; the run id and
+forecast ids, surrogate keys drawn at write time (series are referenced by position
+instead); `generated_at`, the wall-clock instant of computation, which is stored but is not
+part of what was computed. Every stored JSON field is canon-v1 text, so the hash recomputed
+from a run read back equals the stored one.
+
 ### 7.3 Config hash
 
 `ForecastConfig` (policy id and version, window, horizon, grid, every model
@@ -1215,7 +1278,7 @@ adapter broke), recomputes, and compares `output_sha256`. Result: `match`,
 `|diff| <= 1e-6` relative, integers exact), or `mismatch` with the first differing
 field. It writes nothing.
 
-### 7.5 Schema `evaluation` (migration 0008, sketch)
+### 7.5 Schema `evaluation` (migration 0009, sketch)
 
 `backtest` (config, `evidence_class` in `A_statistical_rolling_origin` or
 `B_knowledge_time_replay`, `K_eval` or the per-origin knowledge times, models,

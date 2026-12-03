@@ -316,6 +316,36 @@ FAULTS = (
         ),
     ),
     Fault(
+        "a reused key is answered without comparing request fingerprints",
+        "application/forecasting.py",
+        "    if existing.request_sha256 != fingerprint:",
+        "    if False:",
+        (
+            "tests/integration/test_forecast_runs.py::test_the_same_key_with_another_body_is_a_409_and_stores_nothing",
+        ),
+        needs_db=True,
+    ),
+    Fault(
+        "a retry recomputes instead of returning the stored run",
+        "application/forecasting.py",
+        "        if existing is not None:",
+        "        if False:",
+        (
+            "tests/integration/test_forecast_runs.py::test_the_same_key_and_body_returns_the_stored_run_without_computing",
+        ),
+        needs_db=True,
+    ),
+    Fault(
+        "the loser of a race returns the winner without comparing fingerprints",
+        "application/forecasting.py",
+        "RunOutcome(_same_request(winner, fingerprint), created=False)",
+        "RunOutcome(winner, created=False)",
+        (
+            "tests/integration/test_forecast_runs.py::test_concurrent_submissions_of_one_key_with_different_bodies_keep_the_winner_only",
+        ),
+        needs_db=True,
+    ),
+    Fault(
         "a class B request answered with class A",
         "application/backtests.py",
         "        class_b = request.evidence_class is EvidenceClass.B_KNOWLEDGE_TIME_REPLAY",

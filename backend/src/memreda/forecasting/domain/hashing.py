@@ -10,15 +10,23 @@ Changing this encoding invalidates stored hashes and needs a new format version
 from __future__ import annotations
 
 from collections.abc import Sequence
-from datetime import date
+from datetime import date, datetime
+from typing import Any
 from uuid import UUID
 
-from memreda.core.canonical import canonical_json, sha256_hex, sha256_lines
+from memreda.core.canonical import (
+    CANON_VERSION,
+    canonical_json,
+    sha256_canonical_lines,
+    sha256_hex,
+    sha256_lines,
+)
 from memreda.core.decimal import decimal_str
 from memreda.forecasting.domain.config import QUANTILE_GRID_ID, ForecastConfig, ModelConfig
 from memreda.forecasting.domain.models.base import ForecastResult
 from memreda.forecasting.domain.policy import Policy
 from memreda.forecasting.domain.quantiles import fraction_to_decimal6
+from memreda.forecasting.domain.records import RunRecord
 from memreda.forecasting.domain.series import DayState, TrainingSeries
 
 INPUT_FORMAT = "fcast-input-v1"
@@ -103,15 +111,31 @@ def config_sha256(
     """Hash of every default and rule that shapes a forecast. Changing any changes the hash."""
     return sha256_hex(
         canonical_json(
-            {
-                "forecast": forecast_config.canonical(),
-                "model": model_config.canonical(),
-                "policy": policy.canonical(),
-                "horizon_days": horizon_days,
-                "quantile_grid": QUANTILE_GRID_ID,
-            }
+            config_document(
+                forecast_config=forecast_config,
+                model_config=model_config,
+                policy=policy,
+                horizon_days=horizon_days,
+            )
         )
     )
+
+
+def config_document(
+    *,
+    forecast_config: ForecastConfig,
+    model_config: ModelConfig,
+    policy: Policy,
+    horizon_days: int,
+) -> dict[str, Any]:
+    """The document ``config_sha256`` hashes; a stored run keeps it as ``config``."""
+    return {
+        "forecast": forecast_config.canonical(),
+        "model": model_config.canonical(),
+        "policy": policy.canonical(),
+        "horizon_days": horizon_days,
+        "quantile_grid": QUANTILE_GRID_ID,
+    }
 
 
 def content_sha256(
@@ -146,3 +170,73 @@ def content_sha256(
     for product_id, outcome, reason, input_hash, primary, baseline in series:
         lines.append(["s", str(product_id), outcome, reason, input_hash, primary, baseline])
     return sha256_lines(lines)
+
+
+# ---------------------------------------------------------------- request and run (task 19)
+REQUEST_FORMAT = "fcast-request-v1"
+RUN_FORMAT = "fcast-run-v1"
+
+
+def request_sha256(
+    *,
+    tenant_id: UUID,
+    store_id: UUID,
+    product_ids: Sequence[UUID],
+    origin_date: date,
+    horizon_days: int,
+    as_of: datetime | None,
+    seed: int,
+    policy_id: str,
+) -> str:
+    """Identity of what a client asked for (design 7.2a), canon-v1 lines.
+
+    Every field of the request body that changes the computation, plus the tenant, exactly as
+    sent: ``as_of`` is the requested knowledge time or ``null`` (not the resolved time), and
+    products keep their requested order (it is the order of the stored series). Server-side
+    configuration is not here: it is recorded in the run (``config``, ``config_sha256``), and
+    a retry after a configuration change is still the same request.
+    """
+    return sha256_canonical_lines(
+        [
+            ["hdr", REQUEST_FORMAT, CANON_VERSION],
+            ["tenant", tenant_id],
+            ["store", store_id],
+            ["products", list(product_ids)],
+            ["origin", origin_date],
+            ["horizon", horizon_days],
+            ["as_of", as_of],
+            ["seed", seed],
+            ["policy", policy_id],
+        ]
+    )
+
+
+RUN_EXCLUDED = frozenset({"id", "generated_at", "run_sha256"})
+SERIES_EXCLUDED = frozenset({"id", "points", "windows"})
+
+
+def run_sha256(run: RunRecord) -> str:
+    """Integrity of a stored run (design 7.2a), canon-v1 lines.
+
+    Covers every stored field of the run, every series in request order (its position), every
+    point and every window, including policy definition, config, chains with their reasons,
+    model parameters, distribution specs, flags, exposure, provenance and the request and
+    content hashes. Excluded, and why: ``run_sha256`` itself; the run id and forecast ids,
+    which are surrogate keys drawn at write time (series are referenced by position instead);
+    ``generated_at``, the wall-clock instant of computation, which is stored but is not part of
+    what was computed.
+    """
+    fields = {f: getattr(run, f) for f in run.__dataclass_fields__ if f not in RUN_EXCLUDED}
+    fields.pop("series")
+    lines: list[object] = [["hdr", RUN_FORMAT, CANON_VERSION], ["run", fields]]
+    for position, s in enumerate(run.series):
+        body = {f: getattr(s, f) for f in s.__dataclass_fields__ if f not in SERIES_EXCLUDED}
+        body["fallback_chain"] = [entry.as_dict() for entry in s.fallback_chain]
+        lines.append(["s", position, body])
+        lines += [["p", position, _fields(p)] for p in s.points]
+        lines += [["w", position, _fields(w)] for w in s.windows]
+    return sha256_canonical_lines(lines)
+
+
+def _fields(obj: Any) -> dict[str, Any]:
+    return {f: getattr(obj, f) for f in obj.__dataclass_fields__}

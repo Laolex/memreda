@@ -32,7 +32,8 @@ _RUN_FIELDS = (
     "id", "store_id", "client_request_id", "origin_date", "horizon_days", "as_of",
     "generated_at", "requested_by", "actor_kind", "policy_id", "policy_version", "config",
     "config_sha256", "seed", "code_version", "lock_sha256", "platform", "status",
-    "series_requested", "series_produced", "data_origin", "run_sha256",
+    "series_requested", "series_produced", "data_origin", "request_sha256", "content_sha256",
+    "run_sha256",
 )  # fmt: skip
 _SERIES_FIELDS = (
     "id", "product_id", "role", "outcome", "reason_code", "reason_detail", "exposure",

@@ -22,12 +22,14 @@ from fractions import Fraction
 from typing import Any, Protocol
 from uuid import UUID
 
+from memreda.core.decimal import decimal_str
 from memreda.forecasting.domain.config import (
     MAX_WINDOW_DAYS,
     ForecastConfig,
     PreExposurePolicy,
     to_fraction,
 )
+from memreda.forecasting.domain.quantiles import fraction_to_decimal6
 
 CODE_NEGATIVE_QUANTITY = "negative_quantity"
 CODE_QUANTITY_ABOVE_LIMIT = "quantity_above_limit"
@@ -554,11 +556,19 @@ class SeriesProfile:
     exposure: ExposureInfo
     flags: frozenset[str] = field(default_factory=frozenset)
 
-    def summary(self) -> dict[str, object]:
-        """JSON-safe data summary. Ratios are display values (rounded), not used in logic."""
+    def summary(self, *, exact: bool = False) -> dict[str, object]:
+        """JSON-safe data summary. Ratios are display values (rounded), not used in logic.
 
-        def ratio(value: Fraction | None) -> float | None:
-            return None if value is None else round(float(value), 6)
+        ``exact=True`` renders each ratio as 6-decimal text (``fraction_to_decimal6``) instead
+        of a float, for stored records whose JSON must be exact (task 19).
+        """
+
+        def ratio(value: Fraction | None) -> float | str | None:
+            if value is None:
+                return None
+            if exact:
+                return decimal_str(fraction_to_decimal6(value))
+            return round(float(value), 6)
 
         return {
             "window_days": self.window_days,

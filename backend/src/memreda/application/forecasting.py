@@ -13,15 +13,17 @@ cannot be forecast is *unknown demand*: it is never forecast as zero and never d
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal
-from uuid import UUID
+from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
 from memreda.application.common import (
     READ_ROLES,
+    WRITE_ROLES,
+    Conflict,
     Invalid,
     NotFound,
     require_roles,
@@ -32,8 +34,9 @@ from memreda.application.ingestion import MAX_QUERY_DAYS
 from memreda.application.unit_of_work import ForecastingPorts, UnitOfWork
 from memreda.application.workspace import TenantNotProvisioned
 from memreda.catalog.api import Product, Store
-from memreda.core.canonical import canonical_json, sha256_hex
+from memreda.core.canonical import canonical_json, canonical_value, sha256_hex
 from memreda.core.clock import Clock
+from memreda.core.errors import TransactionConflict
 from memreda.core.identity import Actor
 from memreda.core.random import MAX_SEED, CounterRandom
 from memreda.core.runmeta import RunMetadata
@@ -53,24 +56,33 @@ from memreda.forecasting.api import (
     ForecastModel,
     ModelConfig,
     Outcome,
+    PointRecord,
     Policy,
     ReasonCode,
     RejectedInput,
     RoleResult,
+    RunAlreadyExists,
+    RunRecord,
     SeriesForecast,
     SeriesProfile,
+    SeriesRecord,
     TrainingSeries,
+    WindowRecord,
     all_history_exposure,
     build_series,
+    config_document,
     config_sha256,
     content_sha256,
     default_registry,
     evaluate_gates,
+    fraction_to_decimal6,
     generate_for_series,
     input_sha256,
     output_sha256,
     profile_series,
     reject_series,
+    request_sha256,
+    run_sha256,
     unsupported_input_result,
 )
 
@@ -178,6 +190,43 @@ def _validate(request: PreviewRequest) -> None:
         raise Invalid("invalid_history_days", f"history_days must be 1-{MAX_QUERY_DAYS}")
 
 
+@dataclass(frozen=True, slots=True)
+class RunRequest:
+    """A request to compute and store a forecast run (task 19). ``client_request_id`` is the
+    idempotency key: one logical operation per tenant, bound to this body."""
+
+    client_request_id: UUID
+    store_id: UUID
+    product_ids: tuple[UUID, ...]
+    origin_date: date
+    horizon_days: int = 14
+    as_of: datetime | None = None
+    seed: int = 0
+    policy_id: str = SLICE_V0.policy_id
+
+
+@dataclass(frozen=True, slots=True)
+class RunOutcome:
+    run: RunRecord
+    created: bool  # False: the stored run of an earlier submission of the same request
+
+
+class ClientRequestMismatch(Conflict):
+    def __init__(self, run_id: UUID) -> None:
+        super().__init__(
+            "client_request_mismatch",
+            "This client_request_id was already used for a different request.",
+            run_id=str(run_id),
+        )
+
+
+def _same_request(existing: RunRecord, fingerprint: str) -> RunRecord:
+    """The stored run when it answers this exact request; a 409 when the key was reused."""
+    if existing.request_sha256 != fingerprint:
+        raise ClientRequestMismatch(existing.id)
+    return existing
+
+
 class ForecastingService:
     def __init__(
         self,
@@ -189,7 +238,9 @@ class ForecastingService:
         forecast_config: ForecastConfig | None = None,
         model_config: ModelConfig | None = None,
         registry: Mapping[str, ForecastModel] | None = None,
+        new_id: Callable[[], UUID] = uuid4,
     ) -> None:
+        self._new_id = new_id
         self._uow = uow
         self._clock = clock
         self._meta = run_metadata
@@ -202,6 +253,124 @@ class ForecastingService:
     def preview(self, actor: Actor, request: PreviewRequest) -> PreviewView:
         require_roles(actor, READ_ROLES)
         _validate(request)
+        return self._compute(actor, request)
+
+    def create_run(self, actor: Actor, request: RunRequest) -> RunOutcome:
+        """Compute with the preview pipeline and store the run in one transaction.
+
+        Idempotent per tenant and ``client_request_id``: a stored run with the same request
+        fingerprint is returned without computing anything; another body is a 409. When two
+        submissions race, the database keeps one; the loser reads it and compares
+        fingerprints the same way.
+        """
+        require_roles(actor, WRITE_ROLES)
+        pipeline = PreviewRequest(
+            store_id=request.store_id,
+            product_ids=request.product_ids,
+            origin_date=request.origin_date,
+            horizon_days=request.horizon_days,
+            as_of=request.as_of,
+            seed=request.seed,
+            compare_origins=0,
+        )
+        _validate(pipeline)
+        if request.policy_id != self._policy.policy_id:
+            raise Invalid("unknown_policy", f"this service runs policy {self._policy.policy_id}")
+        fingerprint = request_sha256(
+            tenant_id=actor.tenant_id,
+            store_id=request.store_id,
+            product_ids=request.product_ids,
+            origin_date=request.origin_date,
+            horizon_days=request.horizon_days,
+            as_of=request.as_of,
+            seed=request.seed,
+            policy_id=request.policy_id,
+        )
+        with self._uow.transaction(actor.tenant_id) as tx:
+            existing = tx.forecast_runs.find_run_by_client_request(request.client_request_id)
+        if existing is not None:
+            return RunOutcome(_same_request(existing, fingerprint), created=False)
+        record = self._run_record(self._compute(actor, pipeline), request, fingerprint, actor)
+        try:
+            with self._uow.transaction(actor.tenant_id) as tx:
+                tx.forecast_runs.insert_run(record)
+        except (RunAlreadyExists, TransactionConflict):
+            # Another submission with this key won the insert (or held its lock past the lock
+            # timeout). Read what it stored and judge it exactly like a retry.
+            with self._uow.transaction(actor.tenant_id) as tx:
+                winner = tx.forecast_runs.find_run_by_client_request(request.client_request_id)
+            if winner is None:  # nothing was stored after all: report the original error
+                raise
+            return RunOutcome(_same_request(winner, fingerprint), created=False)
+        return RunOutcome(record, created=True)
+
+    def _run_record(
+        self, view: PreviewView, request: RunRequest, fingerprint: str, actor: Actor
+    ) -> RunRecord:
+        windows_off = None if self._mcfg.windows else "disabled_by_config"
+        series: list[SeriesRecord] = []
+        for preview in view.series:
+            primary = preview.forecast.primary
+            series.append(
+                _series_record(
+                    self._new_id(), preview, primary, preview.primary_output_sha256, windows_off
+                )
+            )
+            baseline = preview.forecast.baseline
+            if preview.produced:
+                if baseline is None:
+                    raise ValueError("a produced primary always has a baseline role result")
+                series.append(
+                    _series_record(
+                        self._new_id(),
+                        preview,
+                        baseline,
+                        preview.baseline_output_sha256,
+                        windows_off,
+                    )
+                )
+        primaries = [s for s in series if s.role == "primary"]
+        produced = sum(1 for s in primaries if s.outcome == "produced")
+        draft = RunRecord(
+            id=self._new_id(),
+            store_id=view.store.id,
+            client_request_id=request.client_request_id,
+            origin_date=view.origin_date,
+            horizon_days=view.horizon_days,
+            as_of=view.as_of,
+            generated_at=self._clock.now(),
+            requested_by=actor.subject,
+            actor_kind=actor.kind.value,
+            policy_id=view.policy.policy_id,
+            policy_version=view.policy.version,
+            config=canonical_value(
+                config_document(
+                    forecast_config=view.forecast_config,
+                    model_config=view.model_config,
+                    policy=view.policy,
+                    horizon_days=view.horizon_days,
+                )
+            ),
+            config_sha256=view.config_sha256,
+            seed=view.seed,
+            code_version=view.run_metadata.code_version,
+            lock_sha256=view.run_metadata.lock_sha256,
+            platform=dict(view.run_metadata.platform),
+            run_flags=tuple(view.run_metadata.flags),
+            status=view.status,
+            series_requested=len(primaries),
+            series_produced=produced,
+            data_origin=view.tenant.data_origin.value,
+            request_sha256=fingerprint,
+            content_sha256=view.content_sha256,
+            run_sha256="0" * 64,  # replaced below: the run hash excludes itself
+            series=tuple(series),
+        )
+        return replace(draft, run_sha256=run_sha256(draft))
+
+    def _compute(self, actor: Actor, request: PreviewRequest) -> PreviewView:
+        """The forecasting pipeline shared by previews and stored runs (I-F22): one read at one
+        knowledge time, then pure computation. Callers check roles and validate first."""
         now = self._clock.now()
         knowledge = resolve_knowledge_time(now, request.as_of)
         origin, horizon = request.origin_date, request.horizon_days
@@ -345,7 +514,13 @@ class ForecastingService:
         if isinstance(built, RejectedInput):
             return SeriesPreview(
                 product=product,
-                forecast=reject_series(self._policy, unsupported_input_result(built)),
+                forecast=reject_series(
+                    self._policy,
+                    unsupported_input_result(built),
+                    versions={
+                        m: self._registry[m].version for m in self._policy.primary_candidates
+                    },
+                ),
                 profile=None,
                 series=None,
                 input_sha256=None,
@@ -445,6 +620,87 @@ def _output_hash(role: RoleResult) -> str | None:
     if role.model_id is None or role.model_version is None:
         raise ValueError("a produced result names its model")
     return output_sha256(role.result, model_id=role.model_id, model_version=role.model_version)
+
+
+def _series_record(
+    forecast_id: UUID,
+    preview: SeriesPreview,
+    role: RoleResult,
+    output_hash: str | None,
+    windows_off: str | None,
+) -> SeriesRecord:
+    """One stored series (design 7.1). JSON fields go through ``canonical_value`` so what is
+    stored is exact text and reads back identical (no floats)."""
+    result = role.result
+    built = preview.series
+    exposure = None
+    if built is not None:
+        info = built.exposure
+        exposure = {
+            "start": info.start,
+            "basis": info.basis.value,
+            "policy": info.policy.value,
+            "leading_days_masked": info.days_masked,
+        }
+    if role.requested_model is None:
+        raise ValueError("every role names the model it asked for first")
+    windows_reason: str | None = None
+    if result is not None and result.windows is None:
+        windows_reason = windows_off or "no_joint_distribution"
+    return SeriesRecord(
+        id=forecast_id,
+        product_id=preview.product.id,
+        role=role.role.value,
+        outcome=role.outcome.value,
+        reason_code=None if role.reason_code is None else role.reason_code.value,
+        reason_detail=canonical_value(dict(role.reason_detail)),
+        contributing_conditions=tuple(role.contributing),
+        exposure=None if exposure is None else canonical_value(exposure),
+        degraded=role.degraded,
+        requested_model=role.requested_model,
+        model_id=role.model_id,
+        model_version=role.model_version,
+        model_params=None if result is None else canonical_value(dict(result.params)),
+        fallback_chain=role.chain,
+        base_unit=preview.product.base_unit.value,
+        is_discrete=preview.product.base_unit.is_discrete,
+        series_class=None if preview.profile is None else preview.profile.series_class.value,
+        data_summary=None
+        if preview.profile is None
+        else canonical_value(preview.profile.summary(exact=True)),
+        quality_flags=tuple(sorted(role.flags)),
+        input_sha256=preview.input_sha256,
+        input_batch_ids=preview.input_batch_ids,
+        series_seed=preview.series_seed,
+        output_sha256=output_hash,
+        windows_unavailable_reason=windows_reason,
+        points=()
+        if result is None
+        else tuple(
+            PointRecord(
+                day.target_date,
+                day.horizon_step,
+                tuple(day.quantiles()),
+                fraction_to_decimal6(day.distribution.mean_exact()),
+                canonical_value(day.spec()),
+            )
+            for day in result.days
+        ),
+        windows=()
+        if result is None or result.windows is None
+        else tuple(
+            WindowRecord(
+                w.days,
+                w.quantiles,
+                w.mean_decimal,
+                w.method,
+                w.mc_paths,
+                w.dependence,
+                tuple(str(fraction_to_decimal6(u)) for u in w.unsupported_levels),
+            )
+            for w in result.windows
+        ),
+    )
 
 
 __all__ = [

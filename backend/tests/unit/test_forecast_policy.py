@@ -103,7 +103,11 @@ def test_a_healthy_series_gets_a_primary_and_a_distinct_baseline() -> None:
     assert out.baseline is not None
     assert out.baseline.produced
     assert out.baseline.model_id == "historical_mean"
-    assert [e.status for e in out.primary.chain] == [AttemptStatus.SELECTED]
+    # every candidate is recorded; after the selected one nothing is fitted
+    assert [e.status for e in out.primary.chain] == [
+        AttemptStatus.SELECTED,
+        AttemptStatus.NOT_TRIED,
+    ]
     assert out.primary.reason_code is None
     assert out.primary.result is not None
     assert len(out.primary.result.days) == 14
@@ -179,7 +183,12 @@ def test_a_series_that_fails_a_data_gate_runs_no_model_at_all() -> None:
     assert out.primary.outcome is Outcome.NOT_PRODUCED
     assert out.primary.reason_code is ReasonCode.COLD_START
     assert out.baseline is None
-    assert out.primary.chain == ()
+    # the gate refused the series: every candidate is recorded as not evaluated, and no
+    # model was asked anything (insufficient evidence, not ineligibility)
+    assert [(e.model_id, e.status, e.reasons) for e in out.primary.chain] == [
+        (m, AttemptStatus.NOT_EVALUATED, ("gate:cold_start",))
+        for m in ("seasonal_naive", "historical_mean")
+    ]
     assert out.primary.result is None
     assert all(s.eligibility_calls == 0 and s.forecast_calls == 0 for s in registry.values())
 
@@ -198,10 +207,11 @@ def test_an_ineligible_model_is_asked_but_never_run() -> None:
 def test_models_after_the_selected_one_are_not_tried() -> None:
     registry = spies()
     forecast(weekly_tokens(90), registry=registry)
-    # primary seasonal_naive; baseline historical_mean; naive never needed
+    # primary seasonal_naive; baseline historical_mean; naive is recorded but never fitted
     assert registry["seasonal_naive"].forecast_calls == 1
-    assert registry["historical_mean"].forecast_calls == 1
-    assert registry["naive"].eligibility_calls == 0
+    assert registry["historical_mean"].forecast_calls == 1  # as the baseline only
+    assert registry["naive"].forecast_calls == 0
+    assert registry["naive"].eligibility_calls == 1  # its eligibility is recorded in the chain
 
 
 def test_the_roles_get_different_deterministic_random_streams() -> None:

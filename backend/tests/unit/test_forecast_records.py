@@ -42,7 +42,7 @@ def test_each_status_means_one_thing_and_a_full_chain_is_accepted() -> None:
         ((), False, None),
         ((("a", SELECTED, ()), ("b", SELECTED, ())), True, "a"),
         ((("a", NOT_TRIED, ()), ("b", SELECTED, ())), True, "b"),
-        ((("a", SELECTED, ()), ("b", INELIGIBLE, ())), True, "a"),  # only not_tried may follow
+        ((("a", SELECTED, ()), ("b", FAILED, ())), True, "a"),  # nothing is fitted after selection
         ((("a", SELECTED, ()),), True, "b"),
         ((("a", INELIGIBLE, ()),), True, "a"),
         ((("a", SELECTED, ()),), False, None),

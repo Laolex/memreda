@@ -15,6 +15,7 @@ from uuid import UUID
 
 from memreda.catalog.api import CatalogRepository
 from memreda.core.tenancy import TenantRepository
+from memreda.forecasting.api import ForecastRunRepository
 from memreda.ingestion.api import IngestionRepository, ObjectStore
 from memreda.ledger.api import LedgerRepository
 from memreda.recommendation.api import RecommendationRepository
@@ -62,6 +63,7 @@ class ForecastingPorts:
     tenants: TenantRepository
     catalog: CatalogRepository
     ingestion: IngestionRepository
+    forecast_runs: ForecastRunRepository  # stored runs (task 19); previews never write
 
 
 @dataclass(frozen=True, slots=True)

@@ -39,6 +39,7 @@ from memreda.core.problems import install_problem_handlers
 from memreda.core.runmeta import collect_run_metadata
 from memreda.core.tenants import SqlTenantRepository
 from memreda.core.unit_of_work import SqlUnitOfWork
+from memreda.forecasting.persistence.repository import SqlForecastRunRepository
 from memreda.ingestion.api import Limits, ObjectStore
 from memreda.ingestion.persistence.object_store import FilesystemObjectStore
 from memreda.ingestion.persistence.repository import SqlIngestionRepository
@@ -111,6 +112,7 @@ def forecasting_unit_of_work(settings: Settings, engine: Engine) -> SqlUnitOfWor
             tenants=SqlTenantRepository(conn, tenant),
             catalog=SqlCatalogRepository(conn, tenant),
             ingestion=SqlIngestionRepository(conn, tenant),
+            forecast_runs=SqlForecastRunRepository(conn, tenant),
         ),
         lock_timeout_ms=settings.db_lock_timeout_ms,
         statement_timeout_ms=settings.db_statement_timeout_ms,

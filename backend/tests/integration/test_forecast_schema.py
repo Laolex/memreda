@@ -35,6 +35,7 @@ from tests.factories import T0
 from tests.fixtures.synthetic.forecast_records import (
     INELIGIBLE,
     NOT_APPLICABLE,
+    NOT_EVALUATED,
     NOT_TRIED,
     SELECTED,
     SKIPPED,
@@ -609,3 +610,69 @@ def test_a_baseline_chain_is_checked_against_the_baseline_candidates(
     record = forced(good, series=(*good.series[:3], forced(baseline, fallback_chain=primary_order),
                                   good.series[4]))  # fmt: skip
     assert "candidates in order" in insert_refused(app_engine, shop["tenant"], record)
+
+
+# ---------------------------------------------------------------- task 19: 0008 rules
+def gated_chain(reason: str) -> tuple[Any, ...]:
+    return chain(
+        *((m, NOT_EVALUATED, (f"gate:{reason}",)) for m in TEST_TSB_FIRST.primary_candidates)
+    )
+
+
+def with_third(record: RunRecord, **changes: Any) -> RunRecord:
+    """Replace the not-produced primary (third series) through the record's own validation."""
+    third = replace(record.series[2], **changes)
+    return replace(record, series=(*record.series[:2], third, *record.series[3:]))
+
+
+def test_a_series_refused_at_g0_is_stored_without_input_summary_exposure_or_class(
+    app_engine: Engine, shop: dict[str, Any]
+) -> None:
+    record = with_third(full_run(shop), reason_code="unsupported_input",
+                        fallback_chain=gated_chain("unsupported_input"), input_sha256=None,
+                        data_summary=None, exposure=None, series_class=None)  # fmt: skip
+    store(app_engine, shop["tenant"], record)
+    stored = load(app_engine, shop["tenant"], record.id)
+    assert stored == record
+    assert stored is not None
+    g0 = stored.series[2]
+    assert (g0.input_sha256, g0.data_summary, g0.exposure, g0.series_class) == (None,) * 4
+
+
+def test_a_series_refused_by_another_gate_keeps_its_input_and_is_not_evaluated(
+    app_engine: Engine, shop: dict[str, Any]
+) -> None:
+    record = with_third(full_run(shop), reason_code="cold_start",
+                        fallback_chain=gated_chain("cold_start"))  # fmt: skip
+    store(app_engine, shop["tenant"], record)
+    assert load(app_engine, shop["tenant"], record.id) == record
+
+
+@pytest.mark.parametrize(
+    ("changes", "rule"),
+    [
+        # a gate reason whose chain says the models were asked
+        ({"reason_code": "stale_history"}, "ck_forecast_series_gate"),
+        # not_evaluated, but the reason says a model was found ineligible
+        ({"fallback_chain": gated_chain("cold_start")}, "ck_forecast_series_gate"),
+        # only part of the chain not_evaluated
+        ({"fallback_chain": chain(("tsb_empirical", NOT_EVALUATED, ()),
+                                  ("historical_mean", INELIGIBLE, ()))},
+         "ck_forecast_series_chain"),
+        # no input hash, but not refused at G0
+        ({"input_sha256": None, "data_summary": None, "exposure": None, "series_class": None},
+         "ck_forecast_series_unbuilt"),
+        # G0, but only some of the unbuilt fields are missing
+        ({"reason_code": "unsupported_input", "fallback_chain": gated_chain("unsupported_input"),
+          "input_sha256": None}, "ck_forecast_series_unbuilt"),
+    ],
+    ids=["gate_reason_models_asked", "not_evaluated_but_ineligible", "partly_not_evaluated",
+         "missing_input_not_g0", "g0_partly_unbuilt"],
+)  # fmt: skip
+def test_the_database_keeps_gate_refusals_ineligibility_and_unbuilt_series_apart(
+    app_engine: Engine, shop: dict[str, Any], changes: dict[str, Any], rule: str
+) -> None:
+    good = full_run(shop)
+    record = forced(good, series=(*good.series[:2], forced(good.series[2], **changes),
+                                  *good.series[3:]))  # fmt: skip
+    assert rule in insert_refused(app_engine, shop["tenant"], record)

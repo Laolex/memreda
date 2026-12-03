@@ -213,7 +213,10 @@ def forecast(
         config=cfg,
     )
     if isinstance(built, RejectedInput):
-        return reject_series(policy, unsupported_input_result(built))
+        versions = {
+            m: (registry or default_registry())[m].version for m in policy.primary_candidates
+        }
+        return reject_series(policy, unsupported_input_result(built), versions=versions)
     profile = profile_series(built, cfg)
     gate: GateResult = evaluate_gates(profile, cfg)
     return generate_for_series(

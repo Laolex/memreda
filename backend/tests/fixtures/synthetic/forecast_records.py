@@ -31,6 +31,7 @@ SELECTED, INELIGIBLE, FAILED = (
 SKIPPED, NOT_APPLICABLE, NOT_TRIED = (
     AttemptStatus.SKIPPED, AttemptStatus.NOT_APPLICABLE, AttemptStatus.NOT_TRIED
 )  # fmt: skip
+NOT_EVALUATED = AttemptStatus.NOT_EVALUATED
 QS = tuple(Decimal(v) for v in (0, 0, 0, 1, 2, 3, 5, 6, 9))
 HASH = "ab" * 32
 
@@ -150,6 +151,8 @@ def run(
         "series_requested": len(primaries),
         "series_produced": produced,
         "data_origin": "live",
+        "request_sha256": "cd" * 32,
+        "content_sha256": "ef" * 32,
         "run_sha256": HASH,
         "series": series_rows,
     }

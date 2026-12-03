@@ -399,6 +399,43 @@ Updated as tasks complete. Findings that changed the specification are listed un
     it before writing. 30 raw-SQL cases added; with 0007 removed, 21 of them fail (the holes),
     9 pass (cases 0006 already refused). One fault added (set comparison instead of order),
     caught; a duplicated fault entry from task 18 removed.
+- [x] **Task 19** (persisted runs). `ForecastingService.create_run` (`RunRequest`,
+  `RunOutcome`) runs the preview pipeline (`_compute`, shared with `preview`), maps the result
+  to a `RunRecord` and stores it in one transaction. Idempotency and hashes are specified in
+  design 7.2a: `request_sha256` (`fcast-request-v1`) for request identity, `run_sha256`
+  (`fcast-run-v1`) for integrity, `content_sha256` for preview equivalence, all over canon-v1
+  values (`core/canonical.py`: floats refused, NFC strings, UTC microsecond timestamps, exact
+  decimals). Migration 0008 stores the two new hashes, lets a series refused at gate G0 omit
+  input hash, summary, exposure and class (together, and only then), and revises the chain
+  rules. Writes need `analyst` or `admin`; the request must name the service's policy.
+  - **Chain semantics revised (design 4.5).** Every candidate of a role is now recorded in
+    policy order: after the selected model the rest are `not_tried` (eligible) or
+    `ineligible` (with reasons), never fitted; `not_evaluated` marks every candidate when a
+    data gate refused the series, and holds exactly when the reason is a gate reason. The
+    runner used to stop at the selected model, and gate refusals had an empty chain; under
+    0007's ordered-chain rule such runs could not have been stored. Previews show the same
+    longer chains.
+  - Tests: `tests/integration/test_forecast_runs.py` (9): a run stored whole, read back equal,
+    its run hash recomputed, its config the hashed document, its content hash equal to the
+    preview's (I-F22), the unsold product a gate refusal with `not_evaluated`; same key and
+    body returns the stored run with every model call failing the test; same key with another
+    seed, horizon, product order or `as_of` is 409 and stores nothing; same key in another
+    tenant is independent; two concurrent identical submissions store one run and both get
+    it; concurrent submissions with different bodies keep the winner and refuse the other with
+    409 (repeated five times, stable); a retry after the data changed returns the original run
+    while a new key sees the change; a failure after every row was written leaves no row and
+    the key reusable; viewers refused, unknown policy refused. `tests/unit/test_canonical_v1.py`
+    (13) specifies canon-v1 and pins both formats with golden values;
+    `test_forecast_schema.py` adds G0 storage and the gate/ineligibility/unbuilt rules;
+    `test_migrations.py` adds a 0008 -> 0007 -> 0008 round trip with stored data. Three
+    faults added (no fingerprint comparison on a reused key; recomputing on a retry; the race
+    loser returning the winner unchecked); all caught.
+  - *Findings:* (1) the data summary held rounded floats; stored records now use
+    `summary(exact=True)` (6-decimal text), previews are unchanged. (2) 0008's first downgrade
+    could not run once a G0 series was stored and dropped the stored hashes; it now keeps
+    both and restores 0007's required columns as `NOT VALID` checks. (3) A race loser whose
+    lock wait times out is handled like a unique violation.
+  - *Open:* the HTTP endpoint for runs and replay are task 20; `rule_v1` is not active.
 ## Delivery grouping
 
 | Delivery task | Spec tasks | Ends with | What exists afterwards |
@@ -691,7 +728,7 @@ Updated as tasks complete. Findings that changed the specification are listed un
 
 ## Milestone 5: evaluation persistence, scoring, calibration (delivery 10)
 
-- [ ] 21. Migration 0008 and stored backtests
+- [ ] 21. Migration 0009 and stored backtests
   - Evaluation tables of design §7.5, repositories, backtest endpoints for classes A and
     B, stored metrics, the L-E1 notice and `evidence_class` on every record.
   - **Tests (integration):** stored forecasts byte-identical before and after evaluation
