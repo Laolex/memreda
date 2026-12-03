@@ -347,6 +347,47 @@ Updated as tasks complete. Findings that changed the specification are listed un
     `historical_mean`, or `naive` when it is the primary; `tsb_empirical` and `seasonal_naive`
     comparators only; no closure inferred; previews without windows until task 24.
     Activation is task 20a, after persistence; `slice_v0` stays in production until then.
+- [x] **Task 18** (migration 0006 and repository). `migrations/versions/0006_forecasting.py`
+  creates schema `forecasting` with `forecast_run`, `forecast_series`, `forecast_point` and
+  `forecast_window`: RLS on `app.tenant_id`, INSERT and SELECT only for the app role, the
+  append-only trigger (also binding the table owner), default privileges like the other
+  modules. Rules are declarative where possible:
+  - `forecasting.chain_is_valid` (a CHECK) enforces the chain semantics of design 4.5: known
+    statuses, each candidate once, at most one `selected` and only when produced, the
+    selected entry is the series' model, `not_tried` only after it, and the requested model
+    is in the chain;
+  - the run's `config.policy` must name the run's `policy_id` and `policy_version`, and
+    `status` must agree with the counts;
+  - points and windows reference their series through composite foreign keys onto
+    `outcome = 'produced'` and a generated `has_windows` column, so no row can exist for a
+    not-produced series (I-F21) or a windowless one; `horizon_step = target_date - origin_date`
+    and the whole-unit rule use columns carried by those keys;
+  - completeness (I-F18) is a deferred constraint trigger on runs and series, checked at
+    commit: one primary per requested product, one baseline per produced primary and no
+    other, one point per horizon day, one window per day when windows exist. A committed
+    run cannot gain a series later.
+  `forecast_series.position` keeps request order. `forecasting/domain/records.py` holds the
+  policy-agnostic records with the same checks in Python; `AttemptStatus` gains
+  `not_applicable` and `not_tried` with documented meanings, and `validate_chain` checks a
+  chain (optionally against the policy's full candidate list).
+  `forecasting/persistence/{tables,repository}.py`: `SqlForecastRunRepository` (insert,
+  get by id, find by client request id; `RunAlreadyExists` on a duplicate request).
+  - Tests: `tests/integration/test_forecast_schema.py` (34): a run of the test-only policy
+    `test_tsb_first`, which selects `tsb_empirical` where `rule_v1` would not, read back
+    identically, chain and policy included; a `not_applicable` entry kept apart from
+    ineligibility; duplicate request refused; UPDATE, DELETE, TRUNCATE refused for the app role
+    on all four tables and for the table owner by the trigger; quantile order, negative values,
+    non-integer values for a discrete product, negative means and wrong horizon steps refused
+    by the database; six malformed chains refused; a policy mismatch and a wrong status
+    refused; no points or windows for a not-produced series, no windows for a windowless one;
+    fewer than 10,000 paths refused; `value_kind` fixed to `estimated`; incomplete runs
+    refused at commit with nothing left behind; cross-tenant reads empty at the RLS level and
+    cross-tenant writes refused. `tests/unit/test_forecast_records.py` (11) covers the Python
+    side; the migration and privilege tests now include `forecasting`. I-F6 and I-F15 are no
+    longer deferred. Three faults added (series order, JSON null for missing params, a chain
+    check that ignores the selected model); all caught.
+  - *Not in this task:* creating runs from the pipeline (task 19) and replay (task 20). The
+    full test-only-policy scenario, persisted from a run and replayed, is a task 20 test.
 ## Delivery grouping
 
 | Delivery task | Spec tasks | Ends with | What exists afterwards |

@@ -12,7 +12,7 @@ model as the primary.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from typing import Any
@@ -37,10 +37,25 @@ class Role(StrEnum):
 
 
 class AttemptStatus(StrEnum):
+    """What happened to one candidate of a policy (design 4.5). Four questions are kept apart:
+    did a policy condition apply, was the model eligible, was it fitted, was it selected.
+
+    * ``SELECTED``: applicable, eligible, fitted, and its result is the series' forecast.
+    * ``INELIGIBLE``: applicable, but the eligibility matrix refused it; not fitted.
+    * ``FAILED``: applicable and eligible; fitting returned a typed ``ModelFailure``.
+    * ``SKIPPED``: not considered because it is the same model as the primary.
+    * ``NOT_APPLICABLE``: a policy condition excluded it (for example the series class is not
+      smooth); eligibility was not the reason and it was not fitted.
+    * ``NOT_TRIED``: after another candidate was selected; its eligibility may be recorded in
+      ``reasons`` but it was never fitted. Only allowed after the selected entry.
+    """
+
     SELECTED = "selected"
     INELIGIBLE = "ineligible"
     FAILED = "failed"
-    SKIPPED = "skipped"  # not tried: same model as the primary
+    SKIPPED = "skipped"
+    NOT_APPLICABLE = "not_applicable"
+    NOT_TRIED = "not_tried"
 
 
 @dataclass(frozen=True, slots=True)
@@ -277,3 +292,39 @@ def generate_for_series(
     if not baseline.produced:
         primary = replace(primary, flags=primary.flags | {"baseline_unavailable"})
     return SeriesForecast(gate, primary, baseline)
+
+
+class InvalidChain(ValueError):
+    """A fallback chain that breaks the contract of ``AttemptStatus``."""
+
+
+def validate_chain(
+    chain: Sequence[ChainEntry],
+    *,
+    produced: bool,
+    model_id: str | None,
+    requested_model: str,
+    candidates: Sequence[str] | None = None,
+) -> None:
+    """The rules the database enforces (``forecasting.chain_is_valid``), plus, when the policy's
+    ``candidates`` are given, that each of them appears exactly once and nothing else does."""
+    if not chain:
+        raise InvalidChain("empty chain")
+    ids = [entry.model_id for entry in chain]
+    if len(set(ids)) != len(ids):
+        raise InvalidChain("a candidate appears more than once")
+    selected = [i for i, e in enumerate(chain) if e.status is AttemptStatus.SELECTED]
+    if len(selected) > 1:
+        raise InvalidChain("more than one selected candidate")
+    if bool(selected) != produced:
+        raise InvalidChain("a produced series has exactly one selected candidate, others none")
+    if selected and chain[selected[0]].model_id != model_id:
+        raise InvalidChain("the selected candidate is not the series' model")
+    after = selected[0] if selected else len(chain)
+    for i, entry in enumerate(chain):
+        if (entry.status is AttemptStatus.NOT_TRIED) != (i > after):
+            raise InvalidChain(f"{entry.model_id}: not_tried exactly for entries after selection")
+    if requested_model not in ids:
+        raise InvalidChain("the requested model is not in the chain")
+    if candidates is not None and sorted(ids) != sorted(candidates):
+        raise InvalidChain("the chain must list every candidate of the policy exactly once")

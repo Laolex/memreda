@@ -270,6 +270,53 @@ FAULTS = (
         ),
     ),
     Fault(
+        "stored series read back in another order than requested",
+        "forecasting/persistence/repository.py",
+        "            .order_by(s.position)",
+        "            .order_by(s.id)",
+        (
+            "tests/integration/test_forecast_schema.py::test_a_run_of_a_test_only_policy_is_stored_and_read_back_exactly",
+        ),
+        needs_db=True,
+    ),
+    Fault(
+        "a missing model_params stored as JSON null instead of SQL NULL",
+        "forecasting/persistence/tables.py",
+        '    Column("model_params", JSONB(none_as_null=True)),',
+        '    Column("model_params", JSONB),',
+        (
+            "tests/integration/test_forecast_schema.py::test_a_run_of_a_test_only_policy_is_stored_and_read_back_exactly",
+        ),
+        needs_db=True,
+    ),
+    Fault(
+        "stored series read back in a different order",
+        "forecasting/persistence/repository.py",
+        "                .order_by(s.position)",
+        "                .order_by(s.id)",
+        (
+            "tests/integration/test_forecast_schema.py::test_a_run_of_a_test_only_policy_is_stored_and_read_back_exactly",
+        ),
+        needs_db=True,
+    ),
+    Fault(
+        "missing model params stored as JSON null",
+        "forecasting/persistence/tables.py",
+        '    Column("model_params", JSONB(none_as_null=True)),  # SQL NULL, never JSON null',
+        '    Column("model_params", JSONB),',
+        (
+            "tests/integration/test_forecast_schema.py::test_a_run_of_a_test_only_policy_is_stored_and_read_back_exactly",
+        ),
+        needs_db=True,
+    ),
+    Fault(
+        "chain check ignores which model was selected",
+        "forecasting/domain/policy.py",
+        "    if selected and chain[selected[0]].model_id != model_id:",
+        "    if False:",
+        ("tests/unit/test_forecast_records.py::test_chains_that_break_the_semantics_are_refused",),
+    ),
+    Fault(
         "a class B request answered with class A",
         "application/backtests.py",
         "        class_b = request.evidence_class is EvidenceClass.B_KNOWLEDGE_TIME_REPLAY",

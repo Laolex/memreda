@@ -20,7 +20,7 @@ from tests.factories import T0, content_hash
 from tests.integration.conftest import alembic_config, insert_tenant, set_tenant
 
 APP_ROLE = "memreda_app"
-MODULE_SCHEMAS = ["core", "catalog", "ingestion", "recommendation", "ledger"]
+MODULE_SCHEMAS = ["core", "catalog", "ingestion", "recommendation", "ledger", "forecasting"]
 APPEND_ONLY = ["recommendation.decision", "ledger.entry"]
 
 
@@ -100,6 +100,10 @@ def test_app_role_has_exactly_the_granted_table_privileges(app_conn: Connection)
         "recommendation.recommendation": {"SELECT", "INSERT", "UPDATE"},
         "recommendation.decision": {"SELECT", "INSERT"},
         "ledger.entry": {"SELECT", "INSERT"},
+        "forecasting.forecast_run": {"SELECT", "INSERT"},
+        "forecasting.forecast_series": {"SELECT", "INSERT"},
+        "forecasting.forecast_point": {"SELECT", "INSERT"},
+        "forecasting.forecast_window": {"SELECT", "INSERT"},
     }
     all_privileges = ["SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"]
     for table, allowed in expected.items():

@@ -6,6 +6,9 @@ functions. Nothing here imports ingestion or catalog.
 
 from __future__ import annotations
 
+from typing import Protocol
+from uuid import UUID
+
 from memreda.forecasting.domain.config import (
     MAX_HORIZON_DAYS,
     QUANTILE_GRID_ID,
@@ -68,6 +71,14 @@ from memreda.forecasting.domain.quantiles import (
     MEDIAN_INDEX,
     fraction_to_decimal6,
 )
+from memreda.forecasting.domain.records import (
+    InvalidRecord,
+    PointRecord,
+    RunAlreadyExists,
+    RunRecord,
+    SeriesRecord,
+    WindowRecord,
+)
 from memreda.forecasting.domain.series import (
     Censoring,
     DayInput,
@@ -117,26 +128,33 @@ __all__ = [
     "ForecastConfig",
     "ForecastModel",
     "ForecastResult",
+    "ForecastRunRepository",
     "GammaPoissonNB",
     "GateResult",
     "InputStatus",
+    "InvalidRecord",
     "ModelConfig",
     "ModelFailure",
     "Outcome",
+    "PointRecord",
     "Policy",
     "PreExposurePolicy",
     "ReasonCode",
     "RejectedInput",
     "Role",
     "RoleResult",
+    "RunAlreadyExists",
+    "RunRecord",
     "SeriesClass",
     "SeriesContractError",
     "SeriesForecast",
     "SeriesProfile",
+    "SeriesRecord",
     "SeriesView",
     "Severity",
     "TrainingSeries",
     "WindowDistribution",
+    "WindowRecord",
     "ZeroInflatedEmpirical",
     "all_history_exposure",
     "build_series",
@@ -159,3 +177,16 @@ __all__ = [
     "validate_result",
     "window_only_exposure",
 ]
+
+
+class ForecastRunRepository(Protocol):
+    """Stored forecast runs (design 7.1). Tenant-scoped; insert-only (I-F6)."""
+
+    def insert_run(self, run: RunRecord) -> None:
+        """Write the run and all its rows in the current transaction. Completeness (I-F18) is
+        checked again by the database at commit. Raises ``RunAlreadyExists``."""
+        ...
+
+    def get_run(self, run_id: UUID) -> RunRecord | None: ...
+
+    def find_run_by_client_request(self, client_request_id: UUID) -> RunRecord | None: ...

@@ -10,7 +10,7 @@ from sqlalchemy import Engine, text
 from memreda.core.config import Settings
 from tests.integration.conftest import BACKEND, alembic_config
 
-MODULE_SCHEMAS = {"core", "catalog", "ingestion", "recommendation", "ledger"}
+MODULE_SCHEMAS = {"core", "catalog", "ingestion", "recommendation", "ledger", "forecasting"}
 
 
 def _schemas(engine: Engine) -> set[str]:

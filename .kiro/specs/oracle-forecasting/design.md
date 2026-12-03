@@ -1161,6 +1161,15 @@ primary series rows equals `series_requested` (I-F18). Horizon step equals
 `target_date - origin_date` and a CHECK ties them through the run row via a
 composite FK carrying `origin_date`.
 
+*Implementation notes (task 18, migration 0006).* The sketch above was refined:
+`forecast_series` also carries `store_id`, `origin_date`, `horizon_days` (from the run, by a
+composite foreign key), `position` (request order) and a generated `has_windows`, so points
+and windows can reference `(id, outcome = 'produced')` and `(id, has_windows = true)` and the
+rules hold without triggers; `forecast_run` has `run_flags`. The chain rules are the CHECK
+`forecasting.chain_is_valid`. Completeness is a deferred constraint trigger
+(`forecasting.check_run_complete`) on runs and series. Windows also store `dependence` and
+`unsupported_levels`.
+
 ### 7.2 Input hash (`fcast-input-v1`)
 
 SHA-256 over lines, each a canonical JSON array terminated by `\n`:

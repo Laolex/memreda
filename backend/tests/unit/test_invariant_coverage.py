@@ -16,8 +16,6 @@ NOT_YET_IMPLEMENTED = ("I-S", "I-O")
 DEFERRED = {
     "I-L2": "advisory: no outbound ordering integration exists to test",
     "I-L5": "replay is not implemented yet (ADR 0001)",
-    "I-F6": "forecast persistence: oracle-forecasting task 18",
-    "I-F15": "the value_kind database constraint: oracle-forecasting task 18",
 }
 
 

@@ -213,7 +213,23 @@ def test_ingestion_tables_cannot_hold_estimated_values(
             text(
                 "SELECT conrelid::regclass::text, pg_get_constraintdef(oid) FROM pg_constraint"
                 " WHERE contype = 'c' AND pg_get_constraintdef(oid) LIKE '%value_kind%'"
+                " AND connamespace = 'ingestion'::regnamespace"
             )
         ).all()
     assert {k[0] for k in kinds} == {"ingestion.sales_observation", "ingestion.inventory_snapshot"}
     assert all("'observed'" in k[1] and "estimated" not in k[1] for k in kinds)
+    # and estimates live elsewhere (I-D6): the forecasting schema fixes value_kind to estimated
+    with app_engine.connect() as conn, conn.begin():
+        elsewhere = (
+            conn.execute(
+                text(
+                    "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE contype = 'c'"
+                    " AND connamespace = 'forecasting'::regnamespace"
+                    " AND pg_get_constraintdef(oid) LIKE '%value_kind%'"
+                )
+            )
+            .scalars()
+            .all()
+        )
+    assert elsewhere
+    assert all("'estimated'" in c and "observed" not in c for c in elsewhere)

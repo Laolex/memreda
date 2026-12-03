@@ -1,0 +1,438 @@
+"""Migration 0006 and the forecast run repository (oracle-forecasting task 18). Synthetic data.
+
+Requirements checked here: a stored run is a policy-agnostic, immutable record of a forecasting
+decision (task 17 checkpoint), I-F6 (immutability), I-F15 (value_kind), I-F18 (run
+completeness, checked at commit), I-F21 (no rows for a not-produced series), and tenant
+isolation. Tests commit (each uses a fresh tenant), because completeness is a deferred check
+that only fires at commit.
+"""
+
+from __future__ import annotations
+
+import copy
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import replace
+from decimal import Decimal
+from typing import Any
+from uuid import UUID, uuid4
+
+import pytest
+from sqlalchemy import Connection, Engine, insert, select, text
+from sqlalchemy.exc import DBAPIError
+
+from memreda.core.clock import FixedClock
+from memreda.core.tenants import create_tenant
+from memreda.forecasting.domain.records import RunAlreadyExists, RunRecord
+from memreda.forecasting.persistence.repository import SqlForecastRunRepository
+from memreda.forecasting.persistence.tables import forecast_point, forecast_series, forecast_window
+from tests.factories import T0
+from tests.fixtures.synthetic.forecast_records import (
+    INELIGIBLE,
+    NOT_APPLICABLE,
+    NOT_TRIED,
+    SELECTED,
+    SKIPPED,
+    TEST_TSB_FIRST,
+    chain,
+    run,
+    series,
+)
+from tests.integration.conftest import set_tenant
+from tests.integration.ingestion_support import Api
+
+TABLES = ("forecast_run", "forecast_series", "forecast_point", "forecast_window")
+
+
+@contextmanager
+def tx(engine: Engine, tenant: UUID) -> Iterator[Connection]:
+    """One committed transaction as the app role, tenant set for Row-Level Security."""
+    with engine.connect() as conn, conn.begin():
+        set_tenant(conn, tenant)
+        yield conn
+
+
+@pytest.fixture
+def shop(api: Api) -> dict[str, Any]:
+    return {
+        "tenant": api.tenant_id,
+        "store": UUID(api.store()),
+        "products": [UUID(api.product(f"SKU-{i}")) for i in range(3)],
+    }
+
+
+def full_run(shop: dict[str, Any], **kw: Any) -> RunRecord:
+    """Three products under the test-only policy: tsb_empirical selected with windows, a
+    baseline without windows, and one product not produced."""
+    a, b, c = shop["products"]
+    rows = (
+        series(a),
+        series(
+            b,
+            model="historical_mean",
+            fallback=chain(
+                ("tsb_empirical", INELIGIBLE, ("too_few_positive_days",)),
+                ("historical_mean", SELECTED, ()),
+            ),
+            with_windows=False,
+        ),
+        series(c, produced=False),
+        series(a, role="baseline", model="historical_mean", with_windows=False),
+        series(
+            b,
+            role="baseline",
+            model="naive",
+            fallback=chain(
+                ("historical_mean", SKIPPED, ("same_model_as_primary",)),
+                ("naive", SELECTED, ()),
+            ),
+            with_windows=False,
+        ),
+    )
+    return run(shop["store"], rows, **kw)
+
+
+def store(engine: Engine, tenant: UUID, record: RunRecord) -> None:
+    with tx(engine, tenant) as conn:
+        SqlForecastRunRepository(conn, tenant).insert_run(record)
+
+
+def load(engine: Engine, tenant: UUID, run_id: UUID) -> RunRecord | None:
+    with tx(engine, tenant) as conn:
+        return SqlForecastRunRepository(conn, tenant).get_run(run_id)
+
+
+def test_a_run_of_a_test_only_policy_is_stored_and_read_back_exactly(
+    app_engine: Engine, shop: dict[str, Any]
+) -> None:
+    """The test-only policy selects tsb_empirical, which the approved rule_v1 never does: the
+    stored record keeps that decision, its policy and every candidate, not the active policy."""
+    record = full_run(shop)
+    store(app_engine, shop["tenant"], record)
+    stored = load(app_engine, shop["tenant"], record.id)
+    assert stored == record
+    assert stored is not None
+    assert (stored.policy_id, stored.policy_version) == ("test_tsb_first", "1")
+    assert stored.config["policy"] == TEST_TSB_FIRST.canonical()
+    primary = stored.series[0]
+    assert (primary.requested_model, primary.model_id) == ("tsb_empirical", "tsb_empirical")
+    assert [(e.model_id, e.status) for e in primary.fallback_chain] == [
+        ("tsb_empirical", SELECTED),
+        ("historical_mean", NOT_TRIED),
+    ]
+    assert len(primary.windows) == 7
+    assert stored.series[1].requested_model != stored.series[1].model_id  # a fallback
+    assert stored.series[1].windows_unavailable_reason == "no_joint_distribution"
+    assert [s.product_id for s in stored.series] == [s.product_id for s in record.series]
+    with tx(app_engine, shop["tenant"]) as conn:
+        found = SqlForecastRunRepository(conn, shop["tenant"]).find_run_by_client_request(
+            record.client_request_id
+        )
+    assert found == record
+
+
+def test_a_policy_condition_that_excluded_a_model_is_kept_apart_from_ineligibility(
+    app_engine: Engine, shop: dict[str, Any]
+) -> None:
+    """rule_v1-shaped chain: negbin not applicable (series not smooth), historical_mean
+    selected, comparators absent. Eligibility, applicability and selection stay distinct."""
+    a = shop["products"][0]
+    rule = TEST_TSB_FIRST.__class__(
+        "rule_like_test", "1", ("negbin", "historical_mean"), ("naive",), ()
+    )
+    primary = series(a, model="historical_mean", with_windows=False, fallback=chain(
+        ("negbin", NOT_APPLICABLE, ("rule:class_not_smooth",)),
+        ("historical_mean", SELECTED, ()),
+    ))  # fmt: skip
+    baseline = series(a, role="baseline", model="naive", with_windows=False,
+                      fallback=chain(("naive", SELECTED, ())))  # fmt: skip
+    record = run(shop["store"], (primary, baseline), policy=rule)
+    store(app_engine, shop["tenant"], record)
+    stored = load(app_engine, shop["tenant"], record.id)
+    assert stored == record
+    assert stored is not None
+    first = stored.series[0].fallback_chain[0]
+    assert (first.status, first.reasons) == (NOT_APPLICABLE, ("rule:class_not_smooth",))
+
+
+def test_the_same_client_request_twice_is_refused_and_leaves_only_the_first(
+    app_engine: Engine, shop: dict[str, Any]
+) -> None:
+    first = full_run(shop)
+    store(app_engine, shop["tenant"], first)
+    again = full_run(shop, client_request_id=first.client_request_id)
+    with pytest.raises(RunAlreadyExists):
+        store(app_engine, shop["tenant"], again)
+    assert load(app_engine, shop["tenant"], again.id) is None
+    assert load(app_engine, shop["tenant"], first.id) == first
+
+
+def refused(engine: Engine, tenant: UUID, action: Any) -> str:
+    """Run ``action(conn)`` in a transaction that must fail (now or at commit). Returns the
+    database error text so a test can check which rule refused it."""
+    with pytest.raises(DBAPIError) as caught, tx(engine, tenant) as conn:
+        action(conn)
+    return str(caught.value.orig)
+
+
+def copy_row(conn: Connection, table: Any, where: Any, **changes: Any) -> None:
+    row = dict(conn.execute(select(table).where(where)).mappings().one())
+    conn.execute(insert(table).values(**(row | changes)))
+
+
+@pytest.fixture
+def stored(app_engine: Engine, shop: dict[str, Any]) -> RunRecord:
+    record = full_run(shop)
+    store(app_engine, shop["tenant"], record)
+    return record
+
+
+@pytest.mark.invariant("I-F6")
+@pytest.mark.parametrize("table", TABLES)
+def test_the_app_role_cannot_update_delete_or_truncate_stored_forecasts(
+    app_engine: Engine, shop: dict[str, Any], stored: RunRecord, table: str
+) -> None:
+    t = f"forecasting.{table}"
+    for statement in (f"UPDATE {t} SET tenant_id = tenant_id", f"DELETE FROM {t}",
+                      f"TRUNCATE {t}"):  # fmt: skip
+        error = refused(app_engine, shop["tenant"], lambda c, s=statement: c.execute(text(s)))
+        assert "permission denied" in error
+    assert load(app_engine, shop["tenant"], stored.id) == stored
+
+
+@pytest.mark.invariant("I-F6")
+@pytest.mark.parametrize("table", TABLES)
+def test_even_the_schema_owner_cannot_change_stored_forecasts(
+    migrator_engine: Engine, app_engine: Engine, shop: dict[str, Any], stored: RunRecord,
+    table: str,
+) -> None:  # fmt: skip
+    """The append-only trigger holds for the migration role too, which owns the tables, and a
+    TRUNCATE ... CASCADE is refused for every table it would reach."""
+    t = f"forecasting.{table}"
+    for statement in (f"UPDATE {t} SET tenant_id = tenant_id", f"DELETE FROM {t}",
+                      f"TRUNCATE {t} CASCADE"):  # fmt: skip
+        with pytest.raises(DBAPIError) as caught, migrator_engine.begin() as conn:
+            conn.execute(text(statement))
+        assert "append-only" in str(caught.value.orig)
+    assert load(app_engine, shop["tenant"], stored.id) == stored
+
+
+def with_first_point(record: RunRecord, **changes: Any) -> RunRecord:
+    """The run with one value of its first point changed. Record validation checks structure
+    only, so the database is the one that must refuse a bad value."""
+    first = record.series[0]
+    point = replace(first.points[0], **changes)
+    series0 = replace(first, points=(point, *first.points[1:]))
+    return replace(record, series=(series0, *record.series[1:]))
+
+
+QUANTILES = (0, 0, 0, 1, 2, 3, 5, 6, 9)
+
+
+def bad_quantiles(index: int, value: str) -> tuple[Decimal, ...]:
+    values = [Decimal(q) for q in QUANTILES]
+    values[index] = Decimal(value)
+    return tuple(values)
+
+
+@pytest.mark.invariant("I-F2")
+@pytest.mark.invariant("I-F3")
+@pytest.mark.invariant("I-F9")
+@pytest.mark.parametrize(
+    ("changes", "rule"),
+    [
+        ({"quantiles": bad_quantiles(4, "7")}, "ck_quantiles_ordered"),  # q50 above q75
+        ({"quantiles": bad_quantiles(0, "-1")}, "ck_quantiles_ordered"),  # negative
+        ({"quantiles": bad_quantiles(3, "1.5")}, "ck_quantiles_whole"),  # discrete product
+        ({"mean_base_qty": Decimal(-1)}, "mean_base_qty"),
+        ({"horizon_step": 3}, "ck_forecast_point_step"),  # target date - origin is 1
+    ],
+)
+def test_points_that_break_the_quantile_contract_are_refused_by_the_database(
+    app_engine: Engine, shop: dict[str, Any], changes: dict[str, Any], rule: str
+) -> None:
+    record = with_first_point(full_run(shop), **changes)
+    repo = SqlForecastRunRepository
+    error = refused(
+        app_engine, shop["tenant"], lambda c: repo(c, shop["tenant"]).insert_run(record)
+    )
+    assert rule in error
+    assert load(app_engine, shop["tenant"], record.id) is None
+
+
+def forced[T](obj: T, **changes: Any) -> T:
+    """A copy with fields changed WITHOUT the record's own validation, so the test reaches the
+    database's rules. Only for tests."""
+    clone = copy.copy(obj)
+    for name, value in changes.items():
+        object.__setattr__(clone, name, value)
+    return clone
+
+
+def forced_first_series(record: RunRecord, **changes: Any) -> RunRecord:
+    return forced(record, series=(forced(record.series[0], **changes), *record.series[1:]))
+
+
+class RawEntry:
+    """A chain entry with any status text, to reach the database check directly."""
+
+    def __init__(self, model_id: str, status: str) -> None:
+        self._d = {"model_id": model_id, "version": "1", "status": status, "reasons": []}
+
+    def as_dict(self) -> dict[str, Any]:
+        return self._d
+
+
+def insert_refused(engine: Engine, tenant: UUID, record: RunRecord) -> str:
+    repo = SqlForecastRunRepository
+    return refused(engine, tenant, lambda c: repo(c, tenant).insert_run(record))
+
+
+@pytest.mark.parametrize(
+    "bad_chain",
+    [
+        chain(("tsb_empirical", SELECTED, ()), ("historical_mean", SELECTED, ())),  # two selected
+        chain(
+            ("historical_mean", NOT_TRIED, ()), ("tsb_empirical", SELECTED, ())
+        ),  # not_tried first
+        chain(("historical_mean", SELECTED, ())),  # the selected model is not the series' model
+        chain(
+            ("tsb_empirical", INELIGIBLE, ()), ("historical_mean", INELIGIBLE, ())
+        ),  # none selected
+        chain(("tsb_empirical", SELECTED, ()), ("tsb_empirical", NOT_TRIED, ())),  # repeated
+        (RawEntry("tsb_empirical", "selected"), RawEntry("historical_mean", "maybe")),
+    ],
+    ids=["two_selected", "not_tried_first", "wrong_model", "none_selected", "repeated", "unknown"],
+)
+def test_the_database_refuses_a_fallback_chain_that_breaks_its_semantics(
+    app_engine: Engine, shop: dict[str, Any], bad_chain: Any
+) -> None:
+    record = forced_first_series(full_run(shop), fallback_chain=bad_chain)
+    assert "ck_forecast_series_chain" in insert_refused(app_engine, shop["tenant"], record)
+
+
+def test_the_requested_model_must_be_one_of_the_candidates_recorded(
+    app_engine: Engine, shop: dict[str, Any]
+) -> None:
+    record = forced_first_series(full_run(shop), requested_model="negbin")
+    assert "ck_forecast_series_chain" in insert_refused(app_engine, shop["tenant"], record)
+
+
+def test_the_policy_in_the_config_must_be_the_policy_named_on_the_run(
+    app_engine: Engine, shop: dict[str, Any]
+) -> None:
+    good = full_run(shop)
+    renamed = forced(good, config={**good.config, "policy": {**good.config["policy"],
+                                                            "policy_id": "rule_v1"}})  # fmt: skip
+    assert "ck_forecast_run_policy_in_config" in insert_refused(app_engine, shop["tenant"], renamed)
+    status = forced(good, status="completed")  # one product was not produced
+    assert "ck_forecast_run_status" in insert_refused(app_engine, shop["tenant"], status)
+
+
+@pytest.mark.invariant("I-F21")
+def test_no_point_or_window_can_belong_to_a_series_that_was_not_produced(
+    app_engine: Engine, shop: dict[str, Any], stored: RunRecord
+) -> None:
+    not_produced = next(s for s in stored.series if s.outcome == "not_produced")
+    no_windows = stored.series[1]  # produced, windows_unavailable_reason set
+    assert no_windows.windows_unavailable_reason == "no_joint_distribution"
+    p, w = forecast_point.c, forecast_window.c
+    source_point = (p.forecast_id == stored.series[0].id) & (
+        p.target_date == stored.series[0].points[0].target_date
+    )
+    error = refused(app_engine, shop["tenant"], lambda c: copy_row(
+        c, forecast_point, source_point, forecast_id=not_produced.id))  # fmt: skip
+    assert "fk_forecast_point_series" in error
+    source_window = (w.forecast_id == stored.series[0].id) & (w.window_days == 1)
+    for target in (not_produced.id, no_windows.id):
+        error = refused(app_engine, shop["tenant"], lambda c, t=target: copy_row(
+            c, forecast_window, source_window, forecast_id=t))  # fmt: skip
+        assert "fk_forecast_window_series" in error
+
+
+def test_window_rows_need_at_least_ten_thousand_paths_and_a_stated_dependence(
+    app_engine: Engine, shop: dict[str, Any]
+) -> None:
+    good = full_run(shop)
+    first = good.series[0]
+    few = forced(first.windows[0], mc_paths=999)
+    record = forced(
+        good, series=(forced(first, windows=(few, *first.windows[1:])), *good.series[1:])
+    )
+    assert "mc_paths" in insert_refused(app_engine, shop["tenant"], record)
+
+
+@pytest.mark.invariant("I-F15")
+def test_every_stored_series_is_labelled_estimated(
+    app_engine: Engine, api: Api, shop: dict[str, Any], stored: RunRecord
+) -> None:
+    extra = UUID(api.product("SKU-EXTRA"))
+    s = forecast_series.c
+    error = refused(app_engine, shop["tenant"], lambda c: copy_row(
+        c, forecast_series, s.id == stored.series[2].id,
+        id=uuid4(), product_id=extra, position=99, value_kind="observed"))  # fmt: skip
+    assert "value_kind" in error
+
+
+@pytest.mark.invariant("I-F18")
+@pytest.mark.parametrize(
+    ("change", "problem"),
+    [
+        (lambda r: forced(r, series_requested=4), "primary series do not match"),
+        (lambda r: forced(r, series=r.series[:-1]), "baseline rows must match"),
+        (
+            lambda r: forced_first_series(r, points=r.series[0].points[:-1]),
+            "one point per horizon day",
+        ),
+        (
+            lambda r: forced_first_series(r, windows=r.series[0].windows[:-1]),
+            "one window per horizon day",
+        ),
+    ],
+    ids=["missing_primary", "missing_baseline", "missing_point", "missing_window"],
+)
+def test_an_incomplete_run_is_refused_when_the_transaction_commits(
+    app_engine: Engine, shop: dict[str, Any], change: Any, problem: str
+) -> None:
+    record = change(full_run(shop))
+    assert problem in insert_refused(app_engine, shop["tenant"], record)
+    assert load(app_engine, shop["tenant"], record.id) is None  # nothing partial is left
+
+
+@pytest.mark.invariant("I-F18")
+def test_a_committed_run_cannot_gain_a_series_later(
+    app_engine: Engine, api: Api, shop: dict[str, Any], stored: RunRecord
+) -> None:
+    extra = UUID(api.product("SKU-LATE"))
+    late = stored.series[2]  # a not-produced primary: no points needed
+    error = refused(app_engine, shop["tenant"], lambda c: copy_row(
+        c, forecast_series, forecast_series.c.id == late.id,
+        id=uuid4(), product_id=extra, position=99))  # fmt: skip
+    assert "primary series do not match" in error
+    assert load(app_engine, shop["tenant"], stored.id) == stored
+
+
+def test_another_tenant_sees_nothing_and_cannot_write_against_this_tenants_store(
+    app_engine: Engine, shop: dict[str, Any], stored: RunRecord
+) -> None:
+    other = create_tenant(app_engine, "Other synthetic tenant", FixedClock(T0))
+    with tx(app_engine, other) as conn:
+        repo = SqlForecastRunRepository(conn, other)
+        assert repo.get_run(stored.id) is None
+        assert repo.find_run_by_client_request(stored.client_request_id) is None
+        for table in TABLES:
+            count = conn.execute(text(f"SELECT count(*) FROM forecasting.{table}")).scalar()
+            assert count == 0, table  # Row-Level Security, not only the repository's filter
+    theirs = full_run(shop)  # references the first tenant's store and products
+    assert "fk_forecast_run_store" in insert_refused(app_engine, other, theirs)
+
+
+def test_rows_cannot_be_written_under_a_tenant_other_than_the_session_tenant(
+    app_engine: Engine, shop: dict[str, Any]
+) -> None:
+    other = create_tenant(app_engine, "Other synthetic tenant", FixedClock(T0))
+    record = full_run(shop)
+    # the session is the other tenant; the rows say the first tenant
+    first = SqlForecastRunRepository
+    error = refused(app_engine, other, lambda c: first(c, shop["tenant"]).insert_run(record))
+    assert "row-level security" in error
