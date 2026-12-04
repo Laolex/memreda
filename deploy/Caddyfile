@@ -27,3 +27,7 @@
 		file_server
 	}
 }
+
+www.{$MEMREDA_DOMAIN} {
+	redir https://{$MEMREDA_DOMAIN}{uri} permanent
+}
