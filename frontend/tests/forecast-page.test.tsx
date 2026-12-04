@@ -223,6 +223,9 @@ describe("a product that is not forecast", () => {
     stubFetch(routes());
     renderPage();
     const result = await computeFor(["SKU-A", "SKU-B"]);
+    // one product at a time: the first is shown, the others are a tab away
+    expect(within(result).queryByRole("article", { name: "Forecast for SKU-B" })).toBeNull();
+    await userEvent.click(within(result).getByRole("tab", { name: /SKU-B/ }));
     const card = within(result).getByRole("article", { name: "Forecast for SKU-B" });
     expect(within(card).getByText("Unknown demand: no forecast is made.")).toBeInTheDocument();
     expect(within(card).getByText(/This is not the same as zero demand/)).toBeInTheDocument();
@@ -305,18 +308,28 @@ describe("labelling", () => {
   });
 });
 
-describe("the evidence panel beside each forecast", () => {
+describe("the evidence under each forecast", () => {
   it("links every source batch to Evidence and says nothing is stored", async () => {
     stubFetch(routes());
     renderPage();
     await computeFor(["SKU-A"]);
-    const panel = await screen.findByRole("complementary", { name: "Evidence for SKU-A" });
-    expect(within(panel).getByText("Computed on request, not stored.")).toBeInTheDocument();
+    const panel = await screen.findByRole("region", { name: "Evidence for SKU-A" });
+    expect(screen.getByText(/computed on request, not stored/)).toBeInTheDocument();
     expect(within(panel).getByRole("link", { name: /^batch / })).toHaveAttribute(
       "href",
       "/history/11111111-1111-1111-1111-111111111111",
     );
     expect(within(panel).getByText("cd".repeat(32))).toBeInTheDocument();
     expect(within(panel).getByText("42")).toBeInTheDocument();
+  });
+});
+
+describe("the headline", () => {
+  it("states the first day's median with its 80% interval, never a bare number", async () => {
+    stubFetch(routes());
+    renderPage();
+    const result = await computeFor(["SKU-A"]);
+    const card = within(result).getByRole("article", { name: "Forecast for SKU-A" });
+    expect(card.querySelector(".headline")).toHaveTextContent("2026-03-02: median 9 each, 80% interval 5–13.");
   });
 });

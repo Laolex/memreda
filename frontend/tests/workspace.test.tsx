@@ -56,7 +56,7 @@ describe("the Evaluation page", () => {
     renderApp(<EvaluationPage />, "/evaluation");
     expect(screen.getByText("Evidence class A · optimistic")).toBeInTheDocument();
     expect(screen.getByText("SYNTHETIC DATA")).toBeInTheDocument();
-    expect(screen.getByText(/no real retailer's data has been evaluated/)).toBeInTheDocument();
+    expect(screen.getByText(/No real retailer's data has been evaluated/)).toBeInTheDocument();
     await userEvent.click(screen.getByRole("tab", { name: "erratic" }));
     const panel = screen.getByRole("tabpanel", { name: "erratic" });
     // negbin on erratic: +0.010 [-0.015, +0.031] is no evidence either way.

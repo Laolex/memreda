@@ -36,9 +36,8 @@ export function HistoryPage() {
       <div>
         <h1>Evidence</h1>
         <p className="muted lede">
-          Every number in Memreda leads back here. Each import keeps its source file byte for byte
-          (with its SHA-256), every raw row as it was read, the findings on each row, and when the
-          data became known. Forecasts in ORACLE list the import batches they read.
+          Every import, with its original file and fingerprint. Open one to see each row as it
+          was read.
         </p>
       </div>
       <ol className="chain" aria-label="Evidence chain">

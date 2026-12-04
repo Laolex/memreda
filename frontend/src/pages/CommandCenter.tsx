@@ -5,14 +5,12 @@ import {
   useCatalogFindings,
   useCatalogSummary,
   useDataQuality,
-  useMe,
   useUnresolved,
 } from "../api/hooks";
 import { useStoreSelection } from "../auth/store-selection";
 import { QualityBar } from "../components/QualityBar";
 import {
   Badge,
-  DemoNotice,
   Empty,
   OriginBadge,
   QueryState,
@@ -23,7 +21,6 @@ import { formatInstant } from "../lib/format";
 import { CreateStoreForm } from "./CreateStoreForm";
 
 export function CommandCenter() {
-  const me = useMe();
   const { store, loading } = useStoreSelection();
   const summary = useCatalogSummary();
   const findings = useCatalogFindings();
@@ -31,73 +28,38 @@ export function CommandCenter() {
   const batches = useBatches(storeId, [], 5);
   const quality = useDataQuality(storeId, "", "", "");
   const unresolved = useUnresolved(storeId);
-  const demo = me.data?.data_origin === "demonstration";
 
   return (
     <div className="stack">
       <div>
         <h1>Overview</h1>
         <p className="muted lede">
-          Memreda turns unreliable retail data into explainable probabilistic forecasts with
-          traceable evidence. Missing days stay unknown, every forecast carries its uncertainty,
-          and every number leads back to the source row it came from.
+          Unreliable retail data in, explainable forecasts out. Missing days stay unknown, and
+          every number leads back to its source row.
         </p>
       </div>
       <ol className="flow" aria-label="How Memreda works">
         <li>
           <Link to="/import">Data</Link>
-          <span>Import CSV exports; every row is kept and checked</span>
+          <span>Import CSV files</span>
         </li>
         <li>
           <Link to="/quality">Quality</Link>
-          <span>Observed, true zero, or unknown, day by day</span>
+          <span>See which days are known</span>
         </li>
         <li>
           <Link to="/oracle">ORACLE</Link>
-          <span>Forecast distributions, not single numbers</span>
+          <span>Forecast demand as a range</span>
         </li>
         <li>
           <Link to="/evaluation">Evaluation</Link>
-          <span>Scored against later data, with its caveats</span>
+          <span>Check forecast quality</span>
         </li>
         <li>
           <Link to="/history">Evidence</Link>
-          <span>Hashes and lineage behind every value</span>
+          <span>Trace any number</span>
         </li>
       </ol>
-
-      <section className="card" aria-labelledby="ctx">
-        <SectionTitle>
-          <span id="ctx">Tenant and store</span>
-        </SectionTitle>
-        <QueryState query={me}>
-          {(m) => (
-            <dl className="facts">
-              <dt>Tenant</dt>
-              <dd>
-                {m.tenant_name}{" "}
-                <Badge tone={m.data_origin === "demonstration" ? "demo" : "good"}>
-                  {m.data_origin === "demonstration" ? "Demonstration data" : "Live data"}
-                </Badge>
-              </dd>
-              <dt>Store</dt>
-              <dd>
-                {store ? `${store.code} · ${store.name} (${store.timezone})` : "No store selected"}
-              </dd>
-              <dt>Signed in as</dt>
-              <dd>
-                {m.subject} ({m.roles.join(", ")})
-              </dd>
-            </dl>
-          )}
-        </QueryState>
-        {demo ? (
-          <DemoNotice>
-            Everything below was produced by the demo seeder from synthetic files. Sign in to a
-            live tenant to see real data.
-          </DemoNotice>
-        ) : null}
-      </section>
 
       {!loading && !store ? (
         <section className="card">
@@ -174,7 +136,7 @@ export function CommandCenter() {
                       missing: q.totals.missing_days,
                     }}
                   />
-                  {q.limitations.slice(0, 3).map((l) => (
+                  {q.limitations.slice(0, 1).map((l) => (
                     <p key={l.code} className={l.severity === "warning" ? "warn-text" : "muted"}>
                       {l.message}
                     </p>

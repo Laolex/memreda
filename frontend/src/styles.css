@@ -230,15 +230,6 @@ th { text-transform: uppercase; letter-spacing: 0.04em; font-size: 0.72rem; }
 .chain li + li::before { content: "→ "; color: var(--accent); }
 
 /* ---------------------------------------------------------------- ORACLE */
-.series-grid { display: grid; grid-template-columns: minmax(0, 1fr) 17rem; gap: 1rem; align-items: start; }
-.series-main { display: grid; gap: 0.75rem; min-width: 0; }
-.evidence { border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: 8px; padding: 0.75rem; background: #fbfbf8; display: grid; gap: 0.4rem; font-size: 0.85rem; position: sticky; top: 3rem; }
-.evidence h3 { margin: 0; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--accent); }
-.evidence p { margin: 0; }
-.evidence .facts { grid-template-columns: 1fr; gap: 0.1rem; }
-.evidence .facts dt { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.04em; margin-top: 0.35rem; }
-.evidence .hash { font-size: 0.72rem; }
-@media (max-width: 1000px) { .series-grid { grid-template-columns: 1fr; } .evidence { position: static; } }
 .forecast-chart .band { fill: var(--uncertain); }
 .forecast-chart .median { stroke: var(--accent); }
 .lg-bands { background: linear-gradient(90deg, rgba(208,138,26,0.12), rgba(208,138,26,0.45)); }
@@ -256,3 +247,43 @@ th { text-transform: uppercase; letter-spacing: 0.04em; font-size: 0.72rem; }
 .shell { background: linear-gradient(to right, var(--navy) 15rem, var(--bg) 15rem); }
 .origin-banner strong { white-space: nowrap; }
 @media (max-width: 900px) { .shell { background: var(--bg); } }
+
+/* ---------------------------------------------------------------- calmer density */
+body { line-height: 1.5; }
+.stack { gap: 1.25rem; }
+.card { padding: 1.25rem; gap: 0.9rem; }
+.lede { font-size: 1rem; }
+details.more { border-top: 1px solid var(--line); padding-top: 0.6rem; }
+details > summary { cursor: pointer; font-weight: 600; color: var(--accent); }
+details[open] > summary { margin-bottom: 0.6rem; }
+details.card > summary { list-style: none; }
+details.card > summary::-webkit-details-marker { display: none; }
+details.card > summary h2::before { content: "▸ "; color: var(--accent); }
+details.card[open] > summary h2::before { content: "▾ "; }
+details.evidence { border-left: 3px solid var(--accent); border-top: none; padding: 0.5rem 0.75rem; background: #fbfbf8; border-radius: 6px; font-size: 0.88rem; }
+details.evidence .facts { grid-template-columns: max-content 1fr; }
+details.evidence .hash { font-size: 0.75rem; }
+
+/* ---------------------------------------------------------------- ORACLE layout */
+.oracle-layout { display: grid; grid-template-columns: 20rem minmax(0, 1fr); gap: 1.25rem; align-items: start; }
+.oracle-controls { position: sticky; top: 3.5rem; }
+.oracle-controls .inline-form { display: grid; gap: 0.75rem; }
+.oracle-controls .product-pick { max-height: 18rem; }
+.oracle-controls .product-pick li { font-size: 0.88rem; }
+.oracle-controls button[type="submit"] { width: 100%; padding: 0.6rem; font-weight: 600; }
+.more-settings { display: grid; gap: 0.6rem; }
+.more-settings[open] { display: grid; }
+.oracle-results { min-width: 0; display: grid; gap: 1.25rem; }
+.result-summary { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.5rem; align-items: center; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 0.75rem 1rem; }
+.product-tabs { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+.product-tab { display: inline-flex; gap: 0.5rem; align-items: center; background: var(--card); color: var(--ink); border: 1px solid var(--line); border-radius: 999px; padding: 0.3rem 0.8rem; }
+.product-tab.active { border-color: var(--accent); background: var(--accent-soft); }
+.product-tab-sku { font-family: var(--mono); font-size: 0.82rem; font-weight: 600; }
+.dot { font-size: 0.75rem; color: var(--muted); }
+.dot::before { content: "●"; margin-right: 0.25rem; }
+.dot-good::before { color: var(--good); }
+.dot-warn::before { color: var(--uncertain); }
+.dot-bad::before { color: var(--bad); }
+.headline { font-size: 1.05rem; margin: 0; }
+.run-details { padding: 0.75rem 1.25rem; }
+@media (max-width: 1100px) { .oracle-layout { grid-template-columns: 1fr; } .oracle-controls { position: static; } }

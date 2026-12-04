@@ -244,7 +244,6 @@ test.describe("demonstration tenant", () => {
 
     // Command Center: labelled tenant, seeded batches, quality overview with unknown days
     await expect(page.getByRole("heading", { name: "Overview", exact: true })).toBeVisible();
-    await expect(page.getByText("Demonstration data", { exact: true }).first()).toBeVisible();
     await expect(page.getByText("Demo (seeded)").first()).toBeVisible();
     await expect(page.getByText("Unknown (missing)").first()).toBeVisible();
 

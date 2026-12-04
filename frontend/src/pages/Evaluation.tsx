@@ -54,8 +54,8 @@ export function EvaluationPage() {
       <div>
         <h1>Evaluation</h1>
         <p className="muted lede">
-          How good are the forecasts? Memreda answers with two kinds of evidence and labels each.
-          Neither is a claim about a real retailer: no real retailer&apos;s data has been evaluated.
+          How good are the forecasts? Two kinds of evidence, each labelled. No real
+          retailer&apos;s data has been evaluated.
         </p>
       </div>
 
@@ -64,19 +64,18 @@ export function EvaluationPage() {
           <span id="live-eval">On this tenant&apos;s data: rolling-origin comparison</span>
         </SectionTitle>
         <p>
-          In <Link to="/oracle">ORACLE</Link>, turn on <em>Baseline comparison</em>. Each model then
-          forecasts earlier periods from only the days before them, and is scored against what was
-          later recorded: pinball loss against the baseline with a bootstrap interval, and how often
-          each interval held the actual value. Missing days are left out and counted, never scored
-          as zero.
+          In <Link to="/oracle">ORACLE</Link>, each forecast also re-forecasts past weeks and scores
+          them against what was later recorded. Missing days are left out, never scored as zero.
         </p>
-        <p className="muted">
-          Class A is optimistic: every past origin is trained on the data as it is known now,
-          which is more complete than what was known then (late rows, later coverage claims and
-          retractions are already applied). It ranks models on this data; it cannot tell you the
-          error to expect in production. Groups with too few scored days are withheld rather
-          than shown as a number.
-        </p>
+        <details className="more">
+          <summary>Why it is labelled optimistic</summary>
+          <p className="muted">
+            Past weeks are re-forecast from the data as it is known now, which is more complete
+            than what was known then (late rows, later coverage claims and retractions are already
+            applied). It ranks models on this data; it cannot tell you the error to expect in
+            production. Groups with too few scored days are withheld rather than shown as a number.
+          </p>
+        </details>
       </section>
 
       <section className="card" aria-labelledby="bench">
@@ -84,12 +83,8 @@ export function EvaluationPage() {
           <span id="bench">Model benchmark on synthetic regimes</span>
         </SectionTitle>
         <p className="muted">
-          {meta.seriesPerRegime} synthetic series per regime, {meta.origins} weekly origins, horizon{" "}
-          {meta.horizonDays} days, seed {meta.seed}, code <code>{shortHash(meta.codeVersion)}</code>.
-          Reproduce with <code>make report-benchmark</code>; full report in{" "}
-          <code>docs/reports/oracle-benchmark-synthetic.md</code>. The data follow known processes,
-          several from the family <code>negbin</code> assumes, so its advantage there is partly by
-          construction.
+          Generated data with a known answer, so each model can be measured against the truth.
+          Pick a demand pattern:
         </p>
         <div className="tabs" role="tablist" aria-label="Regime">
           {regimes.map((r) => (
@@ -158,10 +153,19 @@ export function EvaluationPage() {
             </p>
           </div>
         ) : null}
-        <p className="muted">
-          Production policy: <code>{meta.policyInProduction}</code>. A revised selection rule was
-          approved by a person after this benchmark and is not active yet.
-        </p>
+        <details className="more">
+          <summary>How this was produced</summary>
+          <p className="muted">
+            {meta.seriesPerRegime} synthetic series per regime, {meta.origins} weekly origins,
+            horizon {meta.horizonDays} days, seed {meta.seed}, code{" "}
+            <code>{shortHash(meta.codeVersion)}</code>. Reproduce with{" "}
+            <code>make report-benchmark</code>; full report in{" "}
+            <code>docs/reports/oracle-benchmark-synthetic.md</code>. Several regimes come from the
+            family <code>negbin</code> assumes, so its advantage there is partly by construction.
+            Production policy: <code>{meta.policyInProduction}</code>. A revised selection rule was
+            approved by a person after this benchmark and is not active yet.
+          </p>
+        </details>
       </section>
     </div>
   );

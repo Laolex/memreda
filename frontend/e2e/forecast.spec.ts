@@ -1,4 +1,4 @@
-import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { expect, test, type APIRequestContext, type Locator, type Page } from "@playwright/test";
 import { readState } from "./state";
 
 // Forecast Explorer v0 against the REAL backend and memreda_test. Nothing is mocked.
@@ -80,28 +80,40 @@ test.describe("forecast explorer", () => {
     await expect(result.getByText(/Synthetic demonstration data/)).toBeVisible();
     await expect(result).toContainText("8 forecast, 4 not forecast, of 12");
 
-    const card = (sku: string) => result.getByRole("article", { name: `Forecast for ${sku}` });
+    // one product at a time: open its tab, then read its card
+    const card = async (sku: string) => {
+      await result.getByRole("tab", { name: new RegExp(`^${sku}\\s*(forecast|degraded|no forecast)$`) }).click();
+      return result.getByRole("article", { name: `Forecast for ${sku}` });
+    };
+    const open = async (c: Locator, section: string) => {
+      const details = c.locator("details").filter({ has: page.locator("summary", { hasText: section }) });
+      if ((await details.getAttribute("open")) === null) await details.locator("summary").click();
+    };
     for (const [sku, code] of [
       ["DEMO-FC-NODEMAND", "no_demand_observed"],
       ["DEMO-FC-STALE", "stale_history"],
       ["DEMO-FC-COLD", "cold_start"],
       ["DEMO-FC-CENSORED", "censored_history"],
     ] as const) {
-      await expect(card(sku).getByText("Unknown demand: no forecast is made.")).toBeVisible();
-      await expect(card(sku).getByText(code, { exact: true })).toBeVisible();
-      await expect(card(sku).getByRole("table", { name: /Estimated demand/ })).toHaveCount(0);
+      const c = await card(sku);
+      await expect(c.getByText("Unknown demand: no forecast is made.")).toBeVisible();
+      await expect(c.getByText(code, { exact: true })).toBeVisible();
+      await expect(c.getByRole("table", { name: /Estimated demand/ })).toHaveCount(0);
     }
-    const smooth = card("DEMO-FC-SMOOTH");
+    const smooth = await card("DEMO-FC-SMOOTH");
+    await open(smooth, "Daily numbers");
     await expect(smooth.getByRole("table", { name: /Estimated demand per day, in each/ })).toBeVisible();
     await expect(smooth.getByRole("img", { name: /Sales history and forecast for DEMO-FC-SMOOTH/ })).toBeVisible();
     // a stockout run is left out of the history, never drawn as low sales
-    await expect(card("DEMO-FC-STOCKOUT").locator("[data-kind='censored']")).toHaveCount(10);
+    await expect((await card("DEMO-FC-STOCKOUT")).locator("[data-kind='censored']")).toHaveCount(10);
     // missing upload days are marks, not values
-    expect(await card("DEMO-FC-GAPPY").locator("[data-kind='missing']").count()).toBeGreaterThan(5);
+    expect(await (await card("DEMO-FC-GAPPY")).locator("[data-kind='missing']").count()).toBeGreaterThan(5);
     // a new product's early covered zeros are left out as "before the first sale", and it says so
-    await expect(card("DEMO-FC-NEWSKU").locator("[data-kind='pre_exposure']")).toHaveCount(0); // outside the 8-week view
-    await expect(card("DEMO-FC-NEWSKU").getByText(/120 before the first sale or stock/)).toBeVisible();
-    await expect(card("DEMO-FC-NEWSKU").getByText(/Zero-sales days before the product's first recorded sale/)).toBeVisible();
+    const newSku = await card("DEMO-FC-NEWSKU");
+    await expect(newSku.locator("[data-kind='pre_exposure']")).toHaveCount(0); // outside the 8-week view
+    await open(newSku, "Data behind this forecast");
+    await expect(newSku.getByText(/120 before the first sale or stock/)).toBeVisible();
+    await expect(newSku.getByText(/Zero-sales days before the product's first recorded sale/)).toBeVisible();
 
     const comparison = result.getByTestId("comparison");
     await expect(comparison).toContainText("Evidence class A · optimistic");
@@ -178,6 +190,10 @@ test.describe("forecast explorer", () => {
     await expect(result).toBeVisible({ timeout: 60_000 });
     await expect(page.getByTestId("origin-banner")).toContainText("Live data");
     const card = result.getByRole("article", { name: "Forecast for FC-RICE" });
+    const open = async (section: string) => {
+      await card.locator("summary", { hasText: section }).click();
+    };
+    await open("Daily numbers");
     await expect(card.getByRole("table", { name: /Estimated demand per day/ })).toBeVisible();
     // the three days that were not uploaded are unknown, not zero. So are the 112 days of the
     // 182-day window before the store's first upload: the calendar is kept, nothing is filled.
@@ -186,9 +202,10 @@ test.describe("forecast explorer", () => {
       await expect(card.locator("[data-kind='missing']").filter({ hasText: date })).toHaveCount(1);
       await expect(card.locator("[data-kind]").filter({ hasText: date })).toHaveCount(1);
     }
+    await open("Data behind this forecast");
     await expect(card.getByText(/115 missing \(unknown, not zero\)/)).toBeVisible();
     // the forecast names the batch it came from
-    await card.getByText("Provenance").click();
-    await expect(card.getByText("Source batches")).toBeVisible();
+    await open("Evidence");
+    await expect(card.getByText("Read from")).toBeVisible();
   });
 });

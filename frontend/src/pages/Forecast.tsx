@@ -99,18 +99,17 @@ export function ForecastPage() {
   };
 
   return (
-    <div className="page stack">
+    <div className="stack">
       <div>
         <h1>ORACLE</h1>
-        <p className="muted">
-          Demand forecasts for chosen products of {store.name}, computed on request from the sales
-          history as it is known now. Nothing is stored. Every forecast is an estimate shown with
-          its uncertainty; products that cannot be forecast say why.
+        <p className="muted lede">
+          Pick products, then compute. Each forecast is a range of likely demand, not one number.
         </p>
       </div>
 
+      <div className="oracle-layout">
       <form
-        className="card"
+        className="card oracle-controls"
         onSubmit={(e) => {
           e.preventDefault();
           submit();
@@ -204,6 +203,8 @@ export function ForecastPage() {
               ))}
             </select>
           </label>
+          <details className="more-settings">
+            <summary>More settings</summary>
           <label>
             Baseline comparison
             <select
@@ -233,6 +234,7 @@ export function ForecastPage() {
               <option value={120}>17 weeks</option>
             </select>
           </label>
+          </details>
           <button type="submit" disabled={chosen.size === 0 || !origin || preview.isPending}>
             {preview.isPending ? "Computing…" : "Compute forecast"}
           </button>
@@ -245,9 +247,17 @@ export function ForecastPage() {
         ) : null}
       </form>
 
-      {preview.isError ? <ErrorPanel error={preview.error} onRetry={submit} /> : null}
-      {preview.isPending ? <Loading label="Computing forecasts" /> : null}
-      {preview.isSuccess ? <PreviewResult preview={preview.data} /> : null}
+      <div className="oracle-results">
+        {preview.isError ? <ErrorPanel error={preview.error} onRetry={submit} /> : null}
+        {preview.isPending ? <Loading label="Computing forecasts" /> : null}
+        {preview.isSuccess ? <PreviewResult preview={preview.data} /> : null}
+        {preview.isIdle ? (
+          <Empty title="No forecast yet">
+            Choose up to {MAX_PREVIEW_PRODUCTS} products on the left and press Compute forecast.
+          </Empty>
+        ) : null}
+      </div>
+      </div>
     </div>
   );
 }
@@ -256,34 +266,50 @@ export function ForecastPage() {
 function PreviewResult({ preview }: { preview: Preview }) {
   const comparison = readComparison(preview.comparison);
   const unknownMeta = preview.run_metadata.flags;
+  const [selected, setSelected] = useState(preview.series[0]?.product.id ?? "");
+  const current = preview.series.find((s) => s.product.id === selected) ?? preview.series[0];
   return (
     <section className="stack" aria-label="Forecast result">
-      <div className="card">
-        <SectionTitle
-          aside={
-            <span className="badges">
-              <Badge tone="info" title="Computed on request. Not saved; the same request gives the same content hash.">
-                Not stored
-              </Badge>{" "}
-              <ProvenanceBadge kind={preview.value_kind} />
+      <div className="result-summary">
+        <span>
+          <strong>{preview.counts.produced}</strong> forecast,{" "}
+          <strong>{preview.counts.not_produced}</strong> not forecast, of {preview.counts.requested}
+          <span className="muted"> · from {preview.origin_date}, data as known at {formatInstant(preview.as_of)}</span>
+        </span>
+        <span className="badges">
+          <Badge tone="info" title="Computed on request. Not saved; the same request gives the same content hash.">
+            Not stored
+          </Badge>{" "}
+          <ProvenanceBadge kind={preview.value_kind} />
+        </span>
+      </div>
+      {preview.data_origin === "demonstration" ? (
+        <DemoNotice>Synthetic demonstration data. These forecasts describe nothing real.</DemoNotice>
+      ) : null}
+      <div className="product-tabs" role="tablist" aria-label="Forecast products">
+        {preview.series.map((s) => (
+          <button
+            key={s.product.id}
+            type="button"
+            role="tab"
+            aria-selected={s.product.id === current?.product.id}
+            className={`product-tab${s.product.id === current?.product.id ? " active" : ""}`}
+            onClick={() => {
+              setSelected(s.product.id);
+            }}
+          >
+            <span className="product-tab-sku">{s.product.sku}</span>
+            <span className={`dot dot-${s.outcome === "produced" ? (s.primary.degraded ? "bad" : "good") : "warn"}`}>
+              {s.outcome === "produced" ? (s.primary.degraded ? "degraded" : "forecast") : "no forecast"}
             </span>
-          }
-        >
-          Forecast preview
-        </SectionTitle>
-        {preview.data_origin === "demonstration" ? (
-          <DemoNotice>Synthetic demonstration data. These forecasts describe nothing real.</DemoNotice>
-        ) : null}
+          </button>
+        ))}
+      </div>
+      {current ? <SeriesCard key={current.product.id} series={current} preview={preview} /> : null}
+      {comparison ? <ComparisonPanel view={comparison} /> : null}
+      <details className="card run-details">
+        <summary>Run details</summary>
         <dl className="facts compact">
-          <dt>Products</dt>
-          <dd>
-            {preview.counts.produced} forecast, {preview.counts.not_produced} not forecast, of{" "}
-            {preview.counts.requested}
-          </dd>
-          <dt>Origin</dt>
-          <dd>{preview.origin_date} (forecasts start the next day)</dd>
-          <dt>Data as known at</dt>
-          <dd>{formatInstant(preview.as_of)}</dd>
           <dt>Policy</dt>
           <dd>
             <code>{preview.policy.policy_id}</code> version {preview.policy.version}
@@ -298,11 +324,7 @@ function PreviewResult({ preview }: { preview: Preview }) {
             {unknownMeta.length ? <span className="muted"> ({unknownMeta.join(", ")})</span> : null}
           </dd>
         </dl>
-      </div>
-      {comparison ? <ComparisonPanel view={comparison} /> : null}
-      {preview.series.map((s) => (
-        <SeriesCard key={s.product.id} series={s} preview={preview} />
-      ))}
+      </details>
     </section>
   );
 }
@@ -331,16 +353,13 @@ function coverageText(view: CoverageView | undefined): string {
 
 function ComparisonPanel({ view }: { view: ComparisonView }) {
   return (
-    <div className="card panel-warn" data-testid="comparison">
-      <SectionTitle
-        aside={
-          <Badge tone="warn" title={view.evidenceClass}>
-            Evidence class A · optimistic
-          </Badge>
-        }
-      >
-        Comparison with the baseline
-      </SectionTitle>
+    <details className="card panel-warn" data-testid="comparison">
+      <summary className="section-title">
+        <h2>How did the models do on past data?</h2>
+        <Badge tone="warn" title={view.evidenceClass}>
+          Evidence class A · optimistic
+        </Badge>
+      </summary>
       <p>
         <strong>{view.notice.text}</strong> <span className="muted">({view.notice.code})</span>
       </p>
@@ -382,7 +401,7 @@ function ComparisonPanel({ view }: { view: ComparisonView }) {
           more past origins (up to products × origins = 80) to get a number.
         </p>
       ) : null}
-    </div>
+    </details>
   );
 }
 
@@ -510,6 +529,7 @@ function SeriesCard({ series, preview }: { series: PreviewSeries; preview: Previ
   const { product, primary, baseline } = series;
   const produced = series.outcome === "produced";
   const tail = primary.flags.some((f) => f.code === "tail_levels_extrapolated");
+  const first = primary.forecast[0];
   return (
     <article className="card" aria-label={`Forecast for ${product.sku}`}>
       <SectionTitle
@@ -527,9 +547,16 @@ function SeriesCard({ series, preview }: { series: PreviewSeries; preview: Previ
         {product.sku} <span className="muted">{product.name}</span>
       </SectionTitle>
 
-      <div className="series-grid">
-      <div className="series-main">
-      {produced ? null : (
+      {produced ? (
+        first ? (
+          <p className="headline">
+            {first.target_date}: median <strong className="num">{first.median_base_qty}</strong>{" "}
+            {product.base_unit}, 80% interval{" "}
+            <strong className="num">{interval(first, "0.10", "0.90")}</strong>. Later days are in
+            the chart and under Daily numbers.
+          </p>
+        ) : null
+      ) : (
         <div className="panel panel-warn" role="note">
           <strong>Unknown demand: no forecast is made.</strong> {series.reason_text}{" "}
           <span className="muted">
@@ -547,31 +574,17 @@ function SeriesCard({ series, preview }: { series: PreviewSeries; preview: Previ
         tailExtrapolated={tail}
       />
 
-      {produced ? (
-        <>
-          <div className="inline-form">
-            {baseline?.outcome === "produced" ? (
-              <label className="check">
-                <input
-                  type="checkbox"
-                  checked={showBaseline}
-                  onChange={(e) => {
-                    setShowBaseline(e.target.checked);
-                  }}
-                />
-                Show the baseline ({baseline.model_id}) median
-              </label>
-            ) : (
-              <span className="muted">No baseline forecast for this product.</span>
-            )}
-          </div>
-          <ForecastTable days={primary.forecast} unit={product.base_unit} />
-          <p className="muted">
-            Totals over several days are not shown: this model gives each day its own distribution
-            and no joint one, and adding daily quantiles would be wrong.
-          </p>
-          <ModelPanel role={primary} />
-        </>
+      {produced && baseline?.outcome === "produced" ? (
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={showBaseline}
+            onChange={(e) => {
+              setShowBaseline(e.target.checked);
+            }}
+          />
+          Show the baseline ({baseline.model_id}) median
+        </label>
       ) : null}
 
       {/* No model ran for a product that is not forecast, so a note about model settings
@@ -581,10 +594,23 @@ function SeriesCard({ series, preview }: { series: PreviewSeries; preview: Previ
           produced ? primary.flags : primary.flags.filter((f) => f.code !== "params_default_unvalidated")
         }
       />
-      <DataSummary summary={series.data_summary} />
-      </div>
+
+      {produced ? (
+        <details className="more">
+          <summary>Daily numbers</summary>
+          <ForecastTable days={primary.forecast} unit={product.base_unit} />
+          <p className="muted small">
+            Totals over several days are not shown: this model gives each day its own distribution
+            and no joint one, and adding daily quantiles would be wrong.
+          </p>
+        </details>
+      ) : null}
+      <details className="more">
+        <summary>Data behind this forecast</summary>
+        <DataSummary summary={series.data_summary} />
+        {produced ? <ModelPanel role={primary} /> : null}
+      </details>
       <EvidencePanel series={series} preview={preview} />
-      </div>
     </article>
   );
 }
@@ -594,9 +620,11 @@ function SeriesCard({ series, preview }: { series: PreviewSeries; preview: Previ
 function EvidencePanel({ series, preview }: { series: PreviewSeries; preview: Preview }) {
   const { provenance } = series;
   return (
-    <aside className="evidence" aria-label={`Evidence for ${series.product.sku}`}>
-      <h3>Evidence</h3>
-      <p className="muted small">Computed on request, not stored.</p>
+    <details className="more evidence">
+      <summary>
+        Evidence <span className="muted small">· computed on request, not stored</span>
+      </summary>
+      <section aria-label={`Evidence for ${series.product.sku}`}>
       <dl className="facts compact">
         <dt>Read from</dt>
         <dd>
@@ -647,6 +675,7 @@ function EvidencePanel({ series, preview }: { series: PreviewSeries; preview: Pr
         The same request on the same data gives the same hashes. Each batch opens its source
         file hash and raw rows.
       </p>
-    </aside>
+      </section>
+    </details>
   );
 }
