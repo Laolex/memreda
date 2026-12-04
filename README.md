@@ -96,3 +96,9 @@ non-superuser roles on first start:
 Integration tests use the separate `memreda_test` database. The init script
 runs only when the data volume is new; `docker compose down -v` deletes the
 volume and all local data.
+
+## License
+
+Memreda is licensed under the Apache License, Version 2.0. See [LICENSE](LICENSE).
+Third-party dependencies keep their own licenses (installed from `backend/uv.lock` and
+`frontend/pnpm-lock.yaml`; all permissive).
