@@ -5,8 +5,34 @@ with every number traceable to the source row it came from. It is built for inde
 grocery and FMCG shops; the first target market is Nigeria. Memreda is advisory only: it
 never places orders.
 
-**Live demo:** https://memreda.xyz (synthetic data only; judges sign in with the password
-given in the submission). Specs and project rules: `.kiro/specs/` and `.kiro/steering/`.
+Specs and project rules: `.kiro/specs/` and `.kiro/steering/`.
+
+## Try the demo
+
+**https://memreda.xyz**: synthetic data only. Sign in with the demo password given in the
+submission's testing instructions. A session lasts 8 hours, is limited to the demonstration
+tenant, and has analyst rights (it can import files, but can never approve anything).
+
+A five-minute path:
+
+1. **Overview:** tenant counts and recent imports. The "DEMO · SYNTHETIC DATA" strip stays on
+   every page.
+2. **Data → Data Quality:** each product-day is observed, a true zero or unknown. Unknown days
+   are never counted as zero.
+3. **Data → Data Import:** open `demo_daily_day31_pending.csv` to see rejected rows with their
+   original cells and reasons. You can also upload a small CSV (up to 1 MiB) with a mapping
+   profile.
+4. **ORACLE:** choose store `DEMO-LAGOS-02`, search `DEMO-FC`, tick a few products and press
+   **Compute forecast**. Use "Use the latest data date" if it is offered. Switch products with
+   the tabs. Steady sellers get a forecast range. `DEMO-FC-CENSORED`, `-COLD`, `-STALE` and
+   `-NODEMAND` are refused, each with its reason. Open **Evidence** under a forecast and click
+   a batch to see its source file and hash.
+5. **Evaluation:** the class A caveat, and the synthetic benchmark across 10 regimes. Compare
+   `smooth` with `closed sundays`.
+
+API: after signing in, `POST /api/v1/forecast-runs` stores a run and
+`POST /api/v1/forecast-runs/{id}/verify` re-checks it (`docs/api-v1.md`). To run everything
+locally, see [Quick start](#quick-start).
 
 ## What works today
 
@@ -83,10 +109,8 @@ use needs `cd frontend && pnpm exec playwright install chromium`).
 `make help` lists all targets. Pass pytest arguments with `K` (for `-k`) and
 `ARGS`, for example `make test-unit K="config"` or `make test ARGS="-x -vv"`.
 
-### Public demonstration
-The demo at https://memreda.xyz uses synthetic data only. Sign in with the
-judge password from the submission. Deployment, judge access and teardown are
-described in [docs/deploy-demo.md](docs/deploy-demo.md).
+### Deploying the demonstration
+Setup, secrets, judge access and teardown are in [docs/deploy-demo.md](docs/deploy-demo.md).
 
 ## Database roles
 
