@@ -450,7 +450,7 @@ Updated as tasks complete. Findings that changed the specification are listed un
 
 ## Milestone 1: vertical slice (delivery 06)
 
-- [ ] 1. Ingestion read extension: coverage batch id
+- [x] 1. Ingestion read extension: coverage batch id
   - Add `coverage_batch_id: UUID | None` to `DailySalesEntry` for `observed_zero`
     entries that come from a coverage claim (additive). Expose it in
     `GET /daily-sales` and the generated types. Update `data-contracts.md`.
@@ -461,7 +461,7 @@ Updated as tasks complete. Findings that changed the specification are listed un
   - **Verify:** `make test-unit K="daily_sales" && make test-integration K="daily_sales"`
   - _Requirements: R13.4, R22.2_ · Depends on: none
 
-- [ ] 2. Core kernel: streams, canonical hashing, run metadata
+- [x] 2. Core kernel: streams, canonical hashing, run metadata
   - `core/random.py`: counter-based `RandomSource` (scalar, plain Python integers),
     `uniforms(start, n)`, `spawn(*key)`. `core/canonical.py`: canonical JSON and
     `sha256_hex`. `core/runmeta.py`: code version (`MEMREDA_GIT_SHA`), lock hash
@@ -474,7 +474,7 @@ Updated as tasks complete. Findings that changed the specification are listed un
   - **Verify:** `make verify`
   - _Requirements: R11.1, R11.2, R11.5_ · Depends on: none
 
-- [ ] 3. Calendar-indexed series, exposure, gates, outcome taxonomy
+- [x] 3. Calendar-indexed series, exposure, gates, outcome taxonomy
   - `forecasting/domain/series.py`: `DayState`, `DayInput`, `SeriesView`,
     `TrainingSeries`, `build_series`, exposure rule with `exposure_basis` (`window_only`
     in this milestone, flagged `exposure_window_only`), profile and classification,
@@ -489,7 +489,7 @@ Updated as tasks complete. Findings that changed the specification are listed un
   - **Verify:** `make test-unit K="series or gate or exposure" && make test-property K="series"`
   - _Requirements: R2-R5, R7, R21_ · Depends on: 2
 
-- [ ] 4. Distributions, baseline models, slice policy
+- [x] 4. Distributions, baseline models, slice policy
   - `quantiles.py` (grid `q9-v1`, weighted type-1 quantile, quantization,
     `validate_result`), `distributions.py` (`WeightedEmpirical`, `ResidualEmpirical`),
     `models/` (`historical_mean`, `seasonal_naive`, `naive`), `eligibility.py` (matrix
@@ -504,7 +504,7 @@ Updated as tasks complete. Findings that changed the specification are listed un
   - **Verify:** `make test-unit K="baseline or naive or mean or eligib or policy" && make test-property`
   - _Requirements: R6, R8, R9, R11_ · Depends on: 3
 
-- [ ] 5. Quick evaluation (pure): class A for one request
+- [x] 5. Quick evaluation (pure): class A for one request
   - `evaluation/domain/metrics.py` (absolute error, signed error, pinball per level,
     interval hits, WAPE and relative bias with `zero_actuals`, MASE rules),
     `strata.py`, `bootstrap.py` (seeded block bootstrap), `compare.py` (skill, geometric
@@ -519,7 +519,7 @@ Updated as tasks complete. Findings that changed the specification are listed un
   - **Verify:** `make test-unit K="metric or strata or rolling or bootstrap" && make test-property K="metric or rolling"`
   - _Requirements: R14.1-R14.2, R14.6-R14.8, R15, R16_ · Depends on: 4
 
-- [ ] 6. Preview service and endpoint
+- [x] 6. Preview service and endpoint
   - `application/forecasting.py` (`preview`), `web/forecasting.py`
     (`POST /forecast-previews`), per design §8.4a: one `daily_sales` read at a fixed
     `K`, calendar-complete `DayInput`, generation per series with failure isolation,
@@ -534,7 +534,7 @@ Updated as tasks complete. Findings that changed the specification are listed un
   - **Verify:** `make test-integration K="forecast_preview"`
   - _Requirements: R2, R12.4, R13 (provenance only), R18, R21, R22_ · Depends on: 1, 5
 
-- [ ] 7. Synthetic forecasting dataset (labelled)
+- [x] 7. Synthetic forecasting dataset (labelled)
   - Extend the seeder (`seed-demo`) with a labelled synthetic dataset of about 180
     days, 12 SKUs, known processes: smooth weekly pattern, erratic, intermittent,
     lumpy, a gappy series, a stockout run with zero-on-hand snapshots, a new SKU
@@ -547,7 +547,7 @@ Updated as tasks complete. Findings that changed the specification are listed un
   - **Verify:** `make test-integration K="seed_demo"`
   - _Requirements: R18.3, R20, R22.3_ · Depends on: 6
 
-- [ ] 8. Forecast Explorer v0 (UI)
+- [x] 8. Forecast Explorer v0 (UI)
   - Page inside the existing app: store and SKU selection (existing product search),
     history chart with state rendering (observed, observed zero, **missing as a gap**,
     censored marker, pre-exposure), median and 50/80/90/98 percent bands, baseline
@@ -562,7 +562,7 @@ Updated as tasks complete. Findings that changed the specification are listed un
   - **Verify:** `make verify && make frontend-e2e`
   - _Requirements: R19, R22.4_ · Depends on: 6, 7
 
-- [ ] 9. Slice hardening
+- [x] 9. Slice hardening
   - Import-linter contracts (forecasting and evaluation do not import ingestion or
     catalog). AST purity test for `forecasting/domain` and `evaluation/domain`.
     Fault-injection suite for the faults the slice can express: leak one future day,
@@ -578,7 +578,7 @@ Updated as tasks complete. Findings that changed the specification are listed un
 
 ## Milestone 2: evaluation rigor and exposure (delivery 07)
 
-- [ ] 10. Exposure evidence from all history
+- [x] 10. Exposure evidence from all history
   - Additive ingestion read `exposure_evidence(store, products, origin, as_of)`:
     first positive sale date, first positive snapshot date, last positive sale date,
     store data start, all as of `K` and active-batch aware. Wire into `build_series`
@@ -589,7 +589,7 @@ Updated as tasks complete. Findings that changed the specification are listed un
   - **Verify:** `make test-integration K="exposure"` and `make test-unit K="exposure"`
   - _Requirements: R3.5_ · Depends on: 9
 
-- [ ] 11. Complete metrics and harness power controls
+- [x] 11. Complete metrics and harness power controls
   - Wilson intervals, reliability table, weighted quantile loss, interval coverage,
     horizon buckets, class strata, minimum-points rule, full comparison with block
     bootstrap, sparse-class handling.
@@ -602,7 +602,7 @@ Updated as tasks complete. Findings that changed the specification are listed un
   - **Verify:** `make test-unit K="metric or calibration or power" && make test-property K="metric"`
   - _Requirements: R15, R16_ · Depends on: 5
 
-- [ ] 12. Backtests: class A full protocol, class B, policy comparison
+- [x] 12. Backtests: class A full protocol, class B, policy comparison
   - Application service for a backtest (no persistence yet): class A over a store and
     products, class B with reconstructability (`known_fraction`, refusal, exclusion
     counts), `pre_exposure_policy` `mask` versus `keep` comparison, and a report
@@ -616,7 +616,7 @@ Updated as tasks complete. Findings that changed the specification are listed un
 
 ## Milestone 3: probabilistic models (delivery 08)
 
-- [ ] 13. Numerical dependencies and distribution families
+- [x] 13. Numerical dependencies and distribution families
   - Add `numpy` and `scipy` (and a stubs package if `mypy --strict` needs it); ADR 0007
     addendum with reasons. Vectorized stream (`uint64`) equal to the scalar form.
     `BetaNegativeBinomial`, `GammaPoissonNB`, `ZeroInflatedEmpirical`, all with
@@ -627,7 +627,7 @@ Updated as tasks complete. Findings that changed the specification are listed un
   - **Verify:** `make verify`
   - _Requirements: R9, R11_ · Depends on: 9
 
-- [ ] 14. `negbin` and the derivation gate
+- [x] 14. `negbin` and the derivation gate
   - Implement design §4.4.4 and Plan B. Run V5 to V8 (simulation-based calibration,
     frequentist coverage under the stated process, level-shift negative control,
     estimator study report).
@@ -641,7 +641,7 @@ Updated as tasks complete. Findings that changed the specification are listed un
   - **Verify:** `make test-unit K="negbin" && make test-property K="negbin"`
   - _Requirements: R8, R9, R11_ · Depends on: 13
 
-- [ ] 15. `tsb_empirical` and sensitivity report
+- [x] 15. `tsb_empirical` and sensitivity report
   - Implement design §4.4.5. Produce the sensitivity report over `alpha`, `beta`, and
     prior on fixtures.
   - **Tests:** daily marginal equals the mixture formula; moments equal pmf sums;
@@ -652,7 +652,7 @@ Updated as tasks complete. Findings that changed the specification are listed un
   - **Verify:** `make test-unit K="tsb" && make test-property K="tsb"`
   - _Requirements: R7, R8, R9_ · Depends on: 13
 
-- [ ] 16. Cumulative windows
+- [x] 16. Cumulative windows
   - Shared-parameter Monte Carlo, `N = 10,000`, keyed streams, running sums on common
     paths, tail-count rule, `window_mc` flag.
   - **Tests:** window quantiles are never sums of daily quantiles (the Bernoulli
@@ -665,7 +665,7 @@ Updated as tasks complete. Findings that changed the specification are listed un
   - **Verify:** `make test-unit K="window" && make test-property K="window"`
   - _Requirements: R10_ · Depends on: 14, 15
 
-- [ ] 17. Synthetic benchmark and checkpoint
+- [x] 17. Synthetic benchmark and checkpoint
   - Reproducible script that runs all five models over generated processes (smooth,
     erratic, intermittent, lumpy, level shift, censored, gappy, new SKU) through the
     class A harness and writes a report labelled synthetic with generator seeds. It
@@ -676,7 +676,7 @@ Updated as tasks complete. Findings that changed the specification are listed un
 
 ## Milestone 4: persistence and provenance (delivery 09)
 
-- [ ] 18. Migration 0006 and repository
+- [x] 18. Migration 0006 and repository
   - Tables of design §7.1 including outcome and reason columns, exposure, `degraded`,
     RLS, INSERT and SELECT only, mutation-rejecting triggers, CHECK constraints, the
     not-produced-has-no-points trigger, and the run completeness constraint.
@@ -688,7 +688,7 @@ Updated as tasks complete. Findings that changed the specification are listed un
   - **Verify:** `make db-up && make test-integration K="forecast_schema"`
   - _Requirements: R13, R18, R21_ · Depends on: 9
 
-- [ ] 19. Persisted runs
+- [x] 19. Persisted runs
   - `create_run`: same pipeline as the preview, then one write transaction;
     `client_request_id` idempotency including a concurrent double submit; atomicity;
     preview equivalence.
@@ -706,7 +706,7 @@ Updated as tasks complete. Findings that changed the specification are listed un
   `not_tried`) and reasons; the data-gate, `model_ineligible` and `model_failure` reasons kept
   apart; model config and provenance; `windows_unavailable_reason`. A test stores and replays a
   run under a second, test-only policy to show nothing depends on `slice_v0`.
-- [ ] 20. Replay and HTTP API for runs
+- [x] 20. Replay and HTTP API for runs
   - `verify` use case with tolerance classes, routers of design §9, OpenAPI, regenerated
     types, `docs/api-v1.md` entries now that they exist.
   - **Tests:** `verify` is `match`, still `match` after unrelated later imports, 
@@ -715,6 +715,16 @@ Updated as tasks complete. Findings that changed the specification are listed un
     no response contains a point forecast without its quantiles.
   - **Verify:** `make verify`
   - _Requirements: R12, R13.6, R18_ · Depends on: 19
+  - *Done (2026-12-04).* `compare_runs` (forecasting/domain/replay.py) checks the stored
+    record against its own `run_sha256` first, then inputs, outcomes and configuration
+    exactly, then output hashes, with the relative `1e-6` tolerance only when the platform
+    fingerprint differs. Tests: `tests/unit/test_forecast_replay.py` (each rule, Hypothesis
+    on the tolerance) and `tests/integration/test_forecast_verify.py` (match; match after
+    later imports; within tolerance under a simulated platform; mismatch after the migrator
+    role alters a stored point with the trigger disabled; role matrix; cross-tenant 404s;
+    every day of every read has all nine quantiles). `POST /forecast-runs` now answers 201
+    for a new run and 200 for a stored one. `GET /forecast-series/{id}/explorer` and the
+    scores routes stay with tasks 23 and 22.
 
 - [ ] 20a. Activate `rule_v1` (approved at the task 17 checkpoint)
   - Implement the revised policy of design 4.3 (series-class condition, `not_applicable` and

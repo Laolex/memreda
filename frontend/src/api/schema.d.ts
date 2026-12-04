@@ -40,6 +40,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/demo-access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Demo Access Status
+         * @description Whether this deployment offers demo sign-in (the sign-in page shows the form if so).
+         */
+        get: operations["demo_access_status_api_v1_demo_access_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/demo-access/session": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Demo Session
+         * @description Exchange the demo password for a token pinned to the demonstration tenant.
+         */
+        post: operations["create_demo_session_api_v1_demo_access_session_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/recommendations/{recommendation_id}/decisions": {
         parameters: {
             query?: never;
@@ -555,6 +595,119 @@ export interface paths {
          *     Repeating the request with the same ``as_of`` returns the same ``content_sha256``.
          */
         post: operations["create_forecast_preview_api_v1_forecast_previews_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/forecast-runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Forecast Runs */
+        get: operations["list_forecast_runs_api_v1_forecast_runs_get"];
+        put?: never;
+        /**
+         * Create Forecast Run
+         * @description Compute a forecast and store the run (task 19).
+         *
+         *     Idempotent per tenant and ``client_request_id``: resubmitting the same
+         *     request key returns the stored run without recomputing (``created`` is false).
+         *     A different body with the same key is a 409.
+         */
+        post: operations["create_forecast_run_api_v1_forecast_runs_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/forecast-runs/{run_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Forecast Run */
+        get: operations["get_forecast_run_api_v1_forecast_runs__run_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/forecast-runs/{run_id}/series": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Forecast Run Series */
+        get: operations["list_forecast_run_series_api_v1_forecast_runs__run_id__series_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/forecast-series/{forecast_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Forecast Series */
+        get: operations["get_forecast_series_api_v1_forecast_series__forecast_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/forecasts/latest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Latest Forecast */
+        get: operations["get_latest_forecast_api_v1_forecasts_latest_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/forecast-runs/{run_id}/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Verify Forecast Run
+         * @description Recompute the run at its stored knowledge time and compare (design 7.4). Writes nothing.
+         */
+        post: operations["verify_forecast_run_api_v1_forecast_runs__run_id__verify_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1252,6 +1405,45 @@ export interface components {
              */
             status: "recorded";
         };
+        /** DemoAccessStatus */
+        DemoAccessStatus: {
+            /** Enabled */
+            enabled: boolean;
+        };
+        /** DemoSessionOut */
+        DemoSessionOut: {
+            /** Authorization */
+            authorization: string;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /**
+             * Tenant Id
+             * Format: uuid
+             */
+            tenant_id: string;
+            /**
+             * Data Origin
+             * @default demonstration
+             */
+            data_origin: string;
+        };
+        /** DemoSignInIn */
+        DemoSignInIn: {
+            /** Password */
+            password: string;
+        };
+        /** DifferenceOut */
+        DifferenceOut: {
+            /** Field */
+            field: string;
+            /** Stored */
+            stored: string | null;
+            /** Recomputed */
+            recomputed: string | null;
+        };
         /** EventOut */
         EventOut: {
             /** Type */
@@ -1287,6 +1479,117 @@ export interface components {
             severity: string;
             /** Text */
             text: string;
+        };
+        /**
+         * ForecastRunIn
+         * @description A request to compute and store a forecast run (task 19). ``client_request_id`` is the
+         *     idempotency key: one logical operation per tenant, bound to this body.
+         */
+        ForecastRunIn: {
+            /**
+             * Client Request Id
+             * Format: uuid
+             */
+            client_request_id: string;
+            /**
+             * Store Id
+             * Format: uuid
+             */
+            store_id: string;
+            /** Product Ids */
+            product_ids: string[];
+            /**
+             * Origin Date
+             * Format: date
+             */
+            origin_date: string;
+            /**
+             * Horizon Days
+             * @default 14
+             */
+            horizon_days: number;
+            /** As Of */
+            as_of?: string | null;
+            /**
+             * Seed
+             * @default 0
+             */
+            seed: number;
+            /**
+             * Policy Id
+             * @default slice_v0
+             */
+            policy_id: string;
+        };
+        /** ForecastRunOut */
+        ForecastRunOut: {
+            /**
+             * Run Id
+             * Format: uuid
+             */
+            run_id: string;
+            /** Created */
+            created: boolean;
+            /** Status */
+            status: string;
+            /**
+             * Origin Date
+             * Format: date
+             */
+            origin_date: string;
+            /** Horizon Days */
+            horizon_days: number;
+            /** As Of */
+            as_of: string | null;
+            /**
+             * Generated At
+             * Format: date-time
+             */
+            generated_at: string;
+            /** Requested By */
+            requested_by: string;
+            /** Policy Id */
+            policy_id: string;
+            /** Policy Version */
+            policy_version: string;
+            /** Config Sha256 */
+            config_sha256: string;
+            /** Request Sha256 */
+            request_sha256: string;
+            /** Content Sha256 */
+            content_sha256: string;
+            /** Run Sha256 */
+            run_sha256: string;
+            /** Series Requested */
+            series_requested: number;
+            /** Series Produced */
+            series_produced: number;
+            /** Data Origin */
+            data_origin: string;
+            /** Series */
+            series: components["schemas"]["ForecastRunSeriesOut"][];
+        };
+        /** ForecastRunSeriesOut */
+        ForecastRunSeriesOut: {
+            /**
+             * Product Id
+             * Format: uuid
+             */
+            product_id: string;
+            /** Role */
+            role: string;
+            /** Outcome */
+            outcome: string;
+            /** Reason Code */
+            reason_code: string | null;
+            /** Model Id */
+            model_id: string | null;
+            /** Model Version */
+            model_version: string | null;
+            /** Output Sha256 */
+            output_sha256: string | null;
+            /** Points */
+            points: number;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -1363,6 +1666,11 @@ export interface components {
             issues: components["schemas"]["IssueOut"][];
             /** Next After */
             next_after: number | null;
+        };
+        /** LatestOut */
+        LatestOut: {
+            primary: components["schemas"]["StoredSeriesOut"];
+            baseline: components["schemas"]["StoredSeriesOut"] | null;
         };
         /** LedgerEntryRef */
         LedgerEntryRef: {
@@ -1888,6 +2196,148 @@ export interface components {
                 [key: string]: number;
             };
         };
+        /** RunDetailOut */
+        RunDetailOut: {
+            /**
+             * Run Id
+             * Format: uuid
+             */
+            run_id: string;
+            /**
+             * Store Id
+             * Format: uuid
+             */
+            store_id: string;
+            /**
+             * Origin Date
+             * Format: date
+             */
+            origin_date: string;
+            /** Horizon Days */
+            horizon_days: number;
+            /**
+             * As Of
+             * Format: date-time
+             */
+            as_of: string;
+            /**
+             * Generated At
+             * Format: date-time
+             */
+            generated_at: string;
+            /** Requested By */
+            requested_by: string;
+            /** Status */
+            status: string;
+            /** Policy Id */
+            policy_id: string;
+            /** Policy Version */
+            policy_version: string;
+            /** Seed */
+            seed: number;
+            /** Config Sha256 */
+            config_sha256: string;
+            /** Request Sha256 */
+            request_sha256: string;
+            /** Content Sha256 */
+            content_sha256: string;
+            /** Run Sha256 */
+            run_sha256: string;
+            /** Code Version */
+            code_version: string;
+            /** Lock Sha256 */
+            lock_sha256: string;
+            /** Run Flags */
+            run_flags: string[];
+            /** Series Requested */
+            series_requested: number;
+            /** Series Produced */
+            series_produced: number;
+            /** Data Origin */
+            data_origin: string;
+            /**
+             * Value Kind
+             * @default estimated
+             * @constant
+             */
+            value_kind: "estimated";
+            /** Config */
+            config: {
+                [key: string]: unknown;
+            };
+            /** Platform */
+            platform: {
+                [key: string]: string;
+            };
+            /** Series */
+            series: components["schemas"]["StoredSeriesSummaryOut"][];
+        };
+        /** RunHeaderOut */
+        RunHeaderOut: {
+            /**
+             * Run Id
+             * Format: uuid
+             */
+            run_id: string;
+            /**
+             * Store Id
+             * Format: uuid
+             */
+            store_id: string;
+            /**
+             * Origin Date
+             * Format: date
+             */
+            origin_date: string;
+            /** Horizon Days */
+            horizon_days: number;
+            /**
+             * As Of
+             * Format: date-time
+             */
+            as_of: string;
+            /**
+             * Generated At
+             * Format: date-time
+             */
+            generated_at: string;
+            /** Requested By */
+            requested_by: string;
+            /** Status */
+            status: string;
+            /** Policy Id */
+            policy_id: string;
+            /** Policy Version */
+            policy_version: string;
+            /** Seed */
+            seed: number;
+            /** Config Sha256 */
+            config_sha256: string;
+            /** Request Sha256 */
+            request_sha256: string;
+            /** Content Sha256 */
+            content_sha256: string;
+            /** Run Sha256 */
+            run_sha256: string;
+            /** Code Version */
+            code_version: string;
+            /** Lock Sha256 */
+            lock_sha256: string;
+            /** Run Flags */
+            run_flags: string[];
+            /** Series Requested */
+            series_requested: number;
+            /** Series Produced */
+            series_produced: number;
+            /** Data Origin */
+            data_origin: string;
+            /**
+             * Value Kind
+             * @default estimated
+             * @constant
+             */
+            value_kind: "estimated";
+        };
         /** RunMetadataOut */
         RunMetadataOut: {
             /** Code Version */
@@ -1928,6 +2378,13 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+        };
+        /** RunPageOut */
+        RunPageOut: {
+            /** Items */
+            items: components["schemas"]["RunHeaderOut"][];
+            /** Next Cursor */
+            next_cursor: string | null;
         };
         /** SeriesOut */
         SeriesOut: {
@@ -2004,6 +2461,163 @@ export interface components {
             name: string;
             /** Timezone */
             timezone: string;
+        };
+        /**
+         * StoredPointOut
+         * @description One stored day. The median is never given without the full quantile set (I-F5).
+         */
+        StoredPointOut: {
+            /**
+             * Target Date
+             * Format: date
+             */
+            target_date: string;
+            /** Horizon Step */
+            horizon_step: number;
+            /** Median Base Qty */
+            median_base_qty: string;
+            /** Mean Base Qty */
+            mean_base_qty: string;
+            /** Quantiles */
+            quantiles: {
+                [key: string]: string;
+            };
+            /** Distribution Spec */
+            distribution_spec: {
+                [key: string]: unknown;
+            };
+        };
+        /** StoredSeriesOut */
+        StoredSeriesOut: {
+            /**
+             * Forecast Id
+             * Format: uuid
+             */
+            forecast_id: string;
+            /**
+             * Product Id
+             * Format: uuid
+             */
+            product_id: string;
+            /** Role */
+            role: string;
+            /** Outcome */
+            outcome: string;
+            /** Reason Code */
+            reason_code: string | null;
+            /** Reason Text */
+            reason_text: string | null;
+            /** Model Id */
+            model_id: string | null;
+            /** Model Version */
+            model_version: string | null;
+            /** Degraded */
+            degraded: boolean;
+            /** Series Class */
+            series_class: string | null;
+            /** Output Sha256 */
+            output_sha256: string | null;
+            /** Points */
+            points: number;
+            run: components["schemas"]["RunHeaderOut"];
+            /** Requested Model */
+            requested_model: string;
+            /** Reason Detail */
+            reason_detail: {
+                [key: string]: unknown;
+            };
+            /** Contributing Conditions */
+            contributing_conditions: string[];
+            /** Fallback Chain */
+            fallback_chain: components["schemas"]["ChainEntryOut"][];
+            /** Flags */
+            flags: components["schemas"]["FlagOut"][];
+            /** Model Params */
+            model_params: {
+                [key: string]: unknown;
+            } | null;
+            /** Base Unit */
+            base_unit: string;
+            /** Is Discrete */
+            is_discrete: boolean;
+            /** Exposure */
+            exposure: {
+                [key: string]: unknown;
+            } | null;
+            /** Data Summary */
+            data_summary: {
+                [key: string]: unknown;
+            } | null;
+            /** Input Sha256 */
+            input_sha256: string | null;
+            /** Input Batch Ids */
+            input_batch_ids: string[];
+            /** Series Seed */
+            series_seed: number;
+            /**
+             * Value Kind
+             * @default estimated
+             * @constant
+             */
+            value_kind: "estimated";
+            /** Forecast */
+            forecast: components["schemas"]["StoredPointOut"][];
+            /** Windows */
+            windows: components["schemas"]["StoredWindowOut"][];
+            /** Windows Unavailable Reason */
+            windows_unavailable_reason: string | null;
+        };
+        /** StoredSeriesSummaryOut */
+        StoredSeriesSummaryOut: {
+            /**
+             * Forecast Id
+             * Format: uuid
+             */
+            forecast_id: string;
+            /**
+             * Product Id
+             * Format: uuid
+             */
+            product_id: string;
+            /** Role */
+            role: string;
+            /** Outcome */
+            outcome: string;
+            /** Reason Code */
+            reason_code: string | null;
+            /** Reason Text */
+            reason_text: string | null;
+            /** Model Id */
+            model_id: string | null;
+            /** Model Version */
+            model_version: string | null;
+            /** Degraded */
+            degraded: boolean;
+            /** Series Class */
+            series_class: string | null;
+            /** Output Sha256 */
+            output_sha256: string | null;
+            /** Points */
+            points: number;
+        };
+        /** StoredWindowOut */
+        StoredWindowOut: {
+            /** Days */
+            days: number;
+            /** Mean Base Qty */
+            mean_base_qty: string;
+            /** Quantiles */
+            quantiles: {
+                [key: string]: string;
+            };
+            /** Method */
+            method: string;
+            /** Mc Paths */
+            mc_paths: number;
+            /** Dependence */
+            dependence: string;
+            /** Unsupported Levels */
+            unsupported_levels: string[];
         };
         /** SupplierIn */
         SupplierIn: {
@@ -2147,6 +2761,36 @@ export interface components {
             /** Context */
             ctx?: Record<string, never>;
         };
+        /** VerifyOut */
+        VerifyOut: {
+            /**
+             * Run Id
+             * Format: uuid
+             */
+            run_id: string;
+            /**
+             * Result
+             * @enum {string}
+             */
+            result: "match" | "match_within_tolerance" | "mismatch";
+            /**
+             * As Of
+             * Format: date-time
+             */
+            as_of: string;
+            /**
+             * Verified At
+             * Format: date-time
+             */
+            verified_at: string;
+            /** Platform Differs */
+            platform_differs: boolean;
+            /** Series Compared */
+            series_compared: number;
+            /** Relative Tolerance */
+            relative_tolerance: string;
+            first_difference: components["schemas"]["DifferenceOut"] | null;
+        };
         /**
          * WindowOut
          * @description Cumulative demand over ``[origin + 1, origin + days]`` (design 5.4).
@@ -2214,6 +2858,59 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ReadinessStatus"];
+                };
+            };
+        };
+    };
+    demo_access_status_api_v1_demo_access_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DemoAccessStatus"];
+                };
+            };
+        };
+    };
+    create_demo_session_api_v1_demo_access_session_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DemoSignInIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DemoSessionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -3371,6 +4068,242 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PreviewOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_forecast_runs_api_v1_forecast_runs_get: {
+        parameters: {
+            query?: {
+                store_id?: string | null;
+                origin_date?: string | null;
+                cursor?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunPageOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_forecast_run_api_v1_forecast_runs_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ForecastRunIn"];
+            };
+        };
+        responses: {
+            /** @description The run stored earlier */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ForecastRunOut"];
+                };
+            };
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ForecastRunOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_forecast_run_api_v1_forecast_runs__run_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunDetailOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_forecast_run_series_api_v1_forecast_runs__run_id__series_get: {
+        parameters: {
+            query?: {
+                outcome?: ("produced" | "not_produced") | null;
+                reason_code?: string | null;
+                product_id?: string | null;
+            };
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StoredSeriesSummaryOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_forecast_series_api_v1_forecast_series__forecast_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                forecast_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StoredSeriesOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_latest_forecast_api_v1_forecasts_latest_get: {
+        parameters: {
+            query: {
+                store_id: string;
+                product_id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LatestOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    verify_forecast_run_api_v1_forecast_runs__run_id__verify_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VerifyOut"];
                 };
             };
             /** @description Validation Error */

@@ -13,6 +13,7 @@ cannot be forecast is *unknown demand*: it is never forecast as zero and never d
 
 from __future__ import annotations
 
+import base64
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
@@ -26,6 +27,7 @@ from memreda.application.common import (
     Conflict,
     Invalid,
     NotFound,
+    page_size,
     require_roles,
     resolve_knowledge_time,
 )
@@ -60,8 +62,10 @@ from memreda.forecasting.api import (
     Policy,
     ReasonCode,
     RejectedInput,
+    ReplayVerdict,
     RoleResult,
     RunAlreadyExists,
+    RunHeader,
     RunRecord,
     SeriesForecast,
     SeriesProfile,
@@ -70,6 +74,7 @@ from memreda.forecasting.api import (
     WindowRecord,
     all_history_exposure,
     build_series,
+    compare_runs,
     config_document,
     config_sha256,
     content_sha256,
@@ -227,6 +232,52 @@ def _same_request(existing: RunRecord, fingerprint: str) -> RunRecord:
     return existing
 
 
+@dataclass(frozen=True, slots=True)
+class RunPage:
+    items: list[RunHeader]
+    next_cursor: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class StoredSeries:
+    run: RunHeader
+    series: SeriesRecord
+
+
+@dataclass(frozen=True, slots=True)
+class LatestForecast:
+    primary: StoredSeries
+    baseline: StoredSeries | None
+
+
+@dataclass(frozen=True, slots=True)
+class VerifyOutcome:
+    run_id: UUID
+    verdict: ReplayVerdict
+    verified_at: datetime
+    as_of: datetime
+
+
+def _run_cursor(run: RunHeader) -> str:
+    """An opaque, URL-safe page token (base64url of ``<generated_at>|<id>``)."""
+    raw = f"{run.generated_at.isoformat()}|{run.id}"
+    return base64.urlsafe_b64encode(raw.encode("ascii")).decode("ascii").rstrip("=")
+
+
+def _parse_run_cursor(cursor: str | None) -> tuple[datetime, UUID] | None:
+    if cursor is None:
+        return None
+    try:
+        raw = base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4)).decode("ascii")
+        stamp, _, ident = raw.partition("|")
+        at = datetime.fromisoformat(stamp)
+        if at.utcoffset() is None:
+            raise ValueError("naive")
+        return at, UUID(ident)
+    except ValueError:  # includes binascii.Error and UnicodeDecodeError
+        raise Invalid("invalid_cursor", "The page cursor is not valid") from None
+
+
 class ForecastingService:
     def __init__(
         self,
@@ -303,6 +354,110 @@ class ForecastingService:
                 raise
             return RunOutcome(_same_request(winner, fingerprint), created=False)
         return RunOutcome(record, created=True)
+
+    # ------------------------------------------------------------------ stored runs: reads
+    def list_runs(
+        self,
+        actor: Actor,
+        *,
+        store_id: UUID | None,
+        origin_date: date | None,
+        cursor: str | None,
+        limit: int,
+    ) -> RunPage:
+        require_roles(actor, READ_ROLES)
+        before = _parse_run_cursor(cursor)
+        size = page_size(limit)
+        with self._uow.transaction(actor.tenant_id) as tx:
+            if store_id is not None and tx.catalog.get_store(store_id) is None:
+                raise NotFound("store")
+            items = tx.forecast_runs.list_runs(
+                store_id=store_id, origin_date=origin_date, before=before, limit=size
+            )
+        last = items[-1] if len(items) == size else None
+        return RunPage(items, _run_cursor(last) if last is not None else None)
+
+    def get_run(self, actor: Actor, run_id: UUID) -> RunRecord:
+        require_roles(actor, READ_ROLES)
+        with self._uow.transaction(actor.tenant_id) as tx:
+            run = tx.forecast_runs.get_run(run_id)
+        if run is None:
+            raise NotFound("forecast_run")
+        return run
+
+    def get_series(self, actor: Actor, forecast_id: UUID) -> StoredSeries:
+        require_roles(actor, READ_ROLES)
+        with self._uow.transaction(actor.tenant_id) as tx:
+            found = tx.forecast_runs.get_series(forecast_id)
+        if found is None:
+            raise NotFound("forecast_series")
+        return StoredSeries(*found)
+
+    def latest(self, actor: Actor, store_id: UUID, product_id: UUID) -> LatestForecast:
+        """The newest stored, produced primary forecast of a product, with its baseline."""
+        require_roles(actor, READ_ROLES)
+        with self._uow.transaction(actor.tenant_id) as tx:
+            if tx.catalog.get_store(store_id) is None:
+                raise NotFound("store")
+            if tx.catalog.get_product(product_id) is None:
+                raise NotFound("product")
+            ids = tx.forecast_runs.latest_series_ids(store_id, product_id)
+            found = {role: tx.forecast_runs.get_series(i) for role, i in ids.items()}
+        primary = found.get("primary")
+        if primary is None:
+            raise NotFound("forecast")
+        baseline = found.get("baseline")
+        return LatestForecast(
+            StoredSeries(*primary), None if baseline is None else StoredSeries(*baseline)
+        )
+
+    # ------------------------------------------------------------------ stored runs: replay
+    def verify_run(self, actor: Actor, run_id: UUID) -> VerifyOutcome:
+        """Recompute a stored run at its stored knowledge time and compare (design 7.4).
+
+        Reads the same observations as of the run's ``as_of`` (I-D11), so later imports do not
+        change the answer. Writes nothing.
+        """
+        require_roles(actor, WRITE_ROLES)
+        with self._uow.transaction(actor.tenant_id) as tx:
+            stored = tx.forecast_runs.get_run(run_id)
+        if stored is None:
+            raise NotFound("forecast_run")
+        if stored.policy_id != self._policy.policy_id:
+            raise Invalid(
+                "policy_unavailable",
+                f"this run used policy {stored.policy_id}; this service runs "
+                f"{self._policy.policy_id} and cannot replay it",
+            )
+        products = tuple(s.product_id for s in stored.series if s.role == "primary")
+        pipeline = PreviewRequest(
+            store_id=stored.store_id,
+            product_ids=products,
+            origin_date=stored.origin_date,
+            horizon_days=stored.horizon_days,
+            as_of=stored.as_of,
+            seed=stored.seed,
+            compare_origins=0,
+        )
+        request = RunRequest(
+            client_request_id=stored.client_request_id,
+            store_id=stored.store_id,
+            product_ids=products,
+            origin_date=stored.origin_date,
+            horizon_days=stored.horizon_days,
+            as_of=stored.as_of,
+            seed=stored.seed,
+            policy_id=stored.policy_id,
+        )
+        recomputed = self._run_record(
+            self._compute(actor, pipeline), request, stored.request_sha256, actor
+        )
+        return VerifyOutcome(
+            run_id=stored.id,
+            verdict=compare_runs(stored, recomputed),
+            verified_at=self._clock.now(),
+            as_of=stored.as_of,
+        )
 
     def _run_record(
         self, view: PreviewView, request: RunRequest, fingerprint: str, actor: Actor

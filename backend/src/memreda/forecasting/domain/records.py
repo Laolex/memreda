@@ -118,6 +118,37 @@ class SeriesRecord:
 
 
 @dataclass(frozen=True, slots=True)
+class RunHeader:
+    """A stored run without its series: what lists and single-series reads return."""
+
+    id: UUID
+    store_id: UUID
+    client_request_id: UUID
+    origin_date: date
+    horizon_days: int
+    as_of: datetime
+    generated_at: datetime
+    requested_by: str
+    actor_kind: str
+    policy_id: str
+    policy_version: str
+    config: dict[str, Any]
+    config_sha256: str
+    seed: int
+    code_version: str
+    lock_sha256: str
+    platform: dict[str, str]
+    run_flags: tuple[str, ...]
+    status: str
+    series_requested: int
+    series_produced: int
+    data_origin: str
+    request_sha256: str
+    content_sha256: str
+    run_sha256: str
+
+
+@dataclass(frozen=True, slots=True)
 class RunRecord:
     id: UUID
     store_id: UUID

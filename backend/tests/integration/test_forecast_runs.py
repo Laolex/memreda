@@ -325,7 +325,7 @@ def http_run(
     products: list[str] | None = None,
     origin: str = ORIGIN.isoformat(),
     horizon_days: int = 7,
-    expect: int = 200,
+    expect: int = 201,
 ) -> dict[str, Any]:
     product_ids = [str(p) for p in shop["products"]] if products is None else products
     body = {
@@ -366,7 +366,7 @@ def test_http_run_is_idempotent(api: Api, shop: dict[str, Any]) -> None:
     key = uuid4()
     first = http_run(api, shop, key)
     assert first["created"] is True
-    again = http_run(api, shop, key)
+    again = http_run(api, shop, key, expect=200)  # 200: the run stored earlier, not a new one
     assert again["created"] is False
     assert again["run_id"] == first["run_id"]
     assert again["run_sha256"] == first["run_sha256"]

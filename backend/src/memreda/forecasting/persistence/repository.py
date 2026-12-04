@@ -6,16 +6,18 @@ the app role has no UPDATE or DELETE privilege and the append-only trigger rejec
 
 from __future__ import annotations
 
+from datetime import date, datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import Connection, insert, select
+from sqlalchemy import Connection, insert, select, tuple_
 from sqlalchemy.exc import IntegrityError
 
 from memreda.forecasting.domain.policy import AttemptStatus, ChainEntry
 from memreda.forecasting.domain.records import (
     PointRecord,
     RunAlreadyExists,
+    RunHeader,
     RunRecord,
     SeriesRecord,
     WindowRecord,
@@ -158,26 +160,93 @@ class SqlForecastRunRepository:
     def find_run_by_client_request(self, client_request_id: UUID) -> RunRecord | None:
         return self._load(forecast_run.c.client_request_id == client_request_id)
 
-    def _load(self, condition: Any) -> RunRecord | None:
+    def list_runs(
+        self,
+        *,
+        store_id: UUID | None,
+        origin_date: date | None,
+        before: tuple[datetime, UUID] | None,
+        limit: int,
+    ) -> list[RunHeader]:
+        """Run headers, newest first."""
+        r = forecast_run.c
+        query = select(forecast_run).where(r.tenant_id == self._t)
+        if store_id is not None:
+            query = query.where(r.store_id == store_id)
+        if origin_date is not None:
+            query = query.where(r.origin_date == origin_date)
+        if before is not None:
+            query = query.where(tuple_(r.generated_at, r.id) < tuple_(*before))
+        rows = self._conn.execute(
+            query.order_by(r.generated_at.desc(), r.id.desc()).limit(limit)
+        ).mappings()
+        return [self._run_header(row) for row in rows]
+
+    def get_series(self, forecast_id: UUID) -> tuple[RunHeader, SeriesRecord] | None:
+        """One stored series with its points and windows, and its run's header."""
+        s = forecast_series.c
         row = (
             self._conn.execute(
-                select(forecast_run).where(forecast_run.c.tenant_id == self._t, condition)
+                select(forecast_series).where(s.tenant_id == self._t, s.id == forecast_id)
             )
             .mappings()
             .first()
         )
         if row is None:
             return None
-        s, p, w = forecast_series.c, forecast_point.c, forecast_window.c
-        series_rows = (
+        run = (
             self._conn.execute(
-                select(forecast_series)
-                .where(s.tenant_id == self._t, s.run_id == row["id"])
-                .order_by(s.position)
+                select(forecast_run).where(
+                    forecast_run.c.tenant_id == self._t, forecast_run.c.id == row["run_id"]
+                )
             )
             .mappings()
-            .all()
+            .one()
         )
+        return self._run_header(run), self._series([row])[0]
+
+    def latest_series_ids(self, store_id: UUID, product_id: UUID) -> dict[str, UUID]:
+        """Forecast ids by role from the newest run (by origin, then generation time) in which
+        this product's primary forecast was produced. Empty when there is none."""
+        s, r = forecast_series.c, forecast_run.c
+        newest = (
+            self._conn.execute(
+                select(s.run_id)
+                .join(forecast_run, (r.tenant_id == s.tenant_id) & (r.id == s.run_id))
+                .where(
+                    s.tenant_id == self._t,
+                    s.store_id == store_id,
+                    s.product_id == product_id,
+                    s.role == "primary",
+                    s.outcome == "produced",
+                )
+                .order_by(r.origin_date.desc(), r.generated_at.desc(), r.id.desc())
+                .limit(1)
+            )
+            .scalars()
+            .first()
+        )
+        if newest is None:
+            return {}
+        rows = self._conn.execute(
+            select(s.role, s.id).where(
+                s.tenant_id == self._t, s.run_id == newest, s.product_id == product_id
+            )
+        ).all()
+        return {role: ident for role, ident in rows}
+
+    @staticmethod
+    def _run_header(row: Any) -> RunHeader:
+        return RunHeader(**{f: row[f] for f in _RUN_FIELDS}, run_flags=tuple(row["run_flags"]))
+
+    @staticmethod
+    def _header(row: Any, series: tuple[SeriesRecord, ...]) -> RunRecord:
+        return RunRecord(
+            **{f: row[f] for f in _RUN_FIELDS}, run_flags=tuple(row["run_flags"]), series=series
+        )
+
+    def _series(self, series_rows: list[Any]) -> list[SeriesRecord]:
+        p, w = forecast_point.c, forecast_window.c
         ids = [r["id"] for r in series_rows]
         points: dict[UUID, list[PointRecord]] = {i: [] for i in ids}
         windows: dict[UUID, list[WindowRecord]] = {i: [] for i in ids}
@@ -212,7 +281,7 @@ class SqlForecastRunRepository:
                         tuple(r["unsupported_levels"]),
                     )
                 )
-        series = tuple(
+        return [
             SeriesRecord(
                 **{f: r[f] for f in _SERIES_FIELDS},
                 contributing_conditions=tuple(r["contributing_conditions"]),
@@ -223,9 +292,26 @@ class SqlForecastRunRepository:
                 windows=tuple(windows[r["id"]]),
             )
             for r in series_rows
+        ]
+
+    def _load(self, condition: Any) -> RunRecord | None:
+        row = (
+            self._conn.execute(
+                select(forecast_run).where(forecast_run.c.tenant_id == self._t, condition)
+            )
+            .mappings()
+            .first()
         )
-        return RunRecord(
-            **{f: row[f] for f in _RUN_FIELDS},
-            run_flags=tuple(row["run_flags"]),
-            series=series,
+        if row is None:
+            return None
+        s = forecast_series.c
+        series_rows = (
+            self._conn.execute(
+                select(forecast_series)
+                .where(s.tenant_id == self._t, s.run_id == row["id"])
+                .order_by(s.position)
+            )
+            .mappings()
+            .all()
         )
+        return self._header(row, tuple(self._series(list(series_rows))))

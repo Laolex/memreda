@@ -6,6 +6,7 @@ functions. Nothing here imports ingestion or catalog.
 
 from __future__ import annotations
 
+from datetime import date, datetime
 from typing import Protocol
 from uuid import UUID
 
@@ -80,9 +81,17 @@ from memreda.forecasting.domain.records import (
     InvalidRecord,
     PointRecord,
     RunAlreadyExists,
+    RunHeader,
     RunRecord,
     SeriesRecord,
     WindowRecord,
+)
+from memreda.forecasting.domain.replay import (
+    RELATIVE_TOLERANCE,
+    Difference,
+    ReplayResult,
+    ReplayVerdict,
+    compare_runs,
 )
 from memreda.forecasting.domain.series import (
     Censoring,
@@ -117,6 +126,7 @@ __all__ = [
     "QUANTILE_GRID_ID",
     "QUANTILE_LEVELS",
     "REASON_TEXT",
+    "RELATIVE_TOLERANCE",
     "REQUEST_FORMAT",
     "RUN_FORMAT",
     "SLICE_V0",
@@ -127,6 +137,7 @@ __all__ = [
     "DayForecast",
     "DayInput",
     "DayState",
+    "Difference",
     "Eligibility",
     "Empirical",
     "ExposureBasis",
@@ -148,9 +159,12 @@ __all__ = [
     "PreExposurePolicy",
     "ReasonCode",
     "RejectedInput",
+    "ReplayResult",
+    "ReplayVerdict",
     "Role",
     "RoleResult",
     "RunAlreadyExists",
+    "RunHeader",
     "RunRecord",
     "SeriesClass",
     "SeriesContractError",
@@ -165,6 +179,7 @@ __all__ = [
     "ZeroInflatedEmpirical",
     "all_history_exposure",
     "build_series",
+    "compare_runs",
     "config_document",
     "config_sha256",
     "content_sha256",
@@ -200,3 +215,22 @@ class ForecastRunRepository(Protocol):
     def get_run(self, run_id: UUID) -> RunRecord | None: ...
 
     def find_run_by_client_request(self, client_request_id: UUID) -> RunRecord | None: ...
+
+    def list_runs(
+        self,
+        *,
+        store_id: UUID | None,
+        origin_date: date | None,
+        before: tuple[datetime, UUID] | None,
+        limit: int,
+    ) -> list[RunHeader]:
+        """Run headers, newest first."""
+        ...
+
+    def get_series(self, forecast_id: UUID) -> tuple[RunHeader, SeriesRecord] | None:
+        """One series with points and windows, and its run's header."""
+        ...
+
+    def latest_series_ids(self, store_id: UUID, product_id: UUID) -> dict[str, UUID]:
+        """Forecast ids by role from the newest run with a produced primary for the product."""
+        ...

@@ -97,6 +97,35 @@ Reads need any role (a preview writes nothing). Response:
   carry `interval_not_computed`. This is not an estimate of production accuracy.
 - The same request with the same `as_of` returns the same `content_sha256`.
 
+## Stored forecast runs (ORACLE tasks 19 and 20)
+
+| Method and path | Role | Success | Errors |
+|---|---|---|---|
+| `POST /forecast-runs` | analyst, admin | 201 new run; 200 the run stored earlier for this `client_request_id` (`created: false`) | 403 `insufficient_role`; 404 `store_not_found` / `product_not_found`; 409 `client_request_mismatch` (same key, different body), retryable `transaction_conflict`; 422 as the preview, plus `unknown_policy` |
+| `GET /forecast-runs?store_id&origin_date&cursor&limit` | any | 200 `{items: [header], next_cursor}`, newest first | 404 `store_not_found`; 422 `invalid_cursor` |
+| `GET /forecast-runs/{id}` | any | 200 header, `config`, `platform`, series summaries | 404 `forecast_run_not_found` |
+| `GET /forecast-runs/{id}/series?outcome&reason_code&product_id` | any | 200 series summaries | 404 `forecast_run_not_found` |
+| `GET /forecast-series/{id}` | any | 200 the full stored series and its run header | 404 `forecast_series_not_found` |
+| `GET /forecasts/latest?store_id&product_id` | any | 200 `{primary, baseline}` from the newest run (by origin, then generation time) whose primary was produced | 404 `store_not_found`, `product_not_found`, `forecast_not_found` |
+| `POST /forecast-runs/{id}/verify` | analyst, admin | 200 verdict; writes nothing | 403 `insufficient_role`; 404 `forecast_run_not_found`; 422 `policy_unavailable` (the run used a policy this server does not run) |
+
+`body` of `POST /forecast-runs`: `{client_request_id, store_id, product_ids, origin_date,
+horizon_days?, as_of?, seed?, policy_id?}`. Run headers carry `as_of`, `generated_at`,
+policy, seed, `config_sha256`, `request_sha256`, `content_sha256`, `run_sha256`, code version,
+lock hash, run flags, counts, `data_origin` and `value_kind: "estimated"`. Every stored day has
+all nine quantiles; its `median_base_qty` is the 0.50 quantile, never given alone (I-F5).
+
+**Verify** recomputes the run at its stored `as_of` (later imports do not change the answer,
+I-D11) and returns `result`:
+
+- `match`: the stored record agrees with its own `run_sha256`, and every recomputed input,
+  outcome, configuration and output hash equals the stored one.
+- `match_within_tolerance`: the platform fingerprint differs and an output hash differs, but
+  every stored number agrees within a relative `0.000001` (integer quantiles of discrete
+  products exactly).
+- `mismatch`: anything else, with `first_difference: {field, stored, recomputed}`. A stored
+  row changed after the write is reported as `run_sha256`.
+
 ## Backtests (ORACLE task 12)
 
 | Method and path | Body | Success | Errors |
