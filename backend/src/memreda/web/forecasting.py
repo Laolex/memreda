@@ -331,7 +331,7 @@ def _series(s: SeriesPreview) -> SeriesOut:
     )
 
 
-class RunIn(_In):
+class ForecastRunIn(_In):
     """A request to compute and store a forecast run (task 19). ``client_request_id`` is the
     idempotency key: one logical operation per tenant, bound to this body."""
 
@@ -345,7 +345,7 @@ class RunIn(_In):
     policy_id: str = SLICE_V0.policy_id
 
 
-class RunSeriesOut(BaseModel):
+class ForecastRunSeriesOut(BaseModel):
     product_id: UUID
     role: str
     outcome: str
@@ -356,7 +356,7 @@ class RunSeriesOut(BaseModel):
     points: int
 
 
-class RunOut(BaseModel):
+class ForecastRunOut(BaseModel):
     run_id: UUID
     created: bool
     status: str
@@ -374,12 +374,12 @@ class RunOut(BaseModel):
     series_requested: int
     series_produced: int
     data_origin: str
-    series: list[RunSeriesOut]
+    series: list[ForecastRunSeriesOut]
 
 
-def _run_out(outcome: RunOutcome) -> RunOut:
+def _run_out(outcome: RunOutcome) -> ForecastRunOut:
     run = outcome.run
-    return RunOut(
+    return ForecastRunOut(
         run_id=run.id,
         created=outcome.created,
         status=run.status,
@@ -398,7 +398,7 @@ def _run_out(outcome: RunOutcome) -> RunOut:
         series_produced=run.series_produced,
         data_origin=run.data_origin,
         series=[
-            RunSeriesOut(
+            ForecastRunSeriesOut(
                 product_id=s.product_id,
                 role=s.role,
                 outcome=s.outcome,
@@ -473,8 +473,10 @@ def create_forecast_preview(body: PreviewIn, actor: CurrentActor, request: Reque
     return _preview(view)
 
 
-@router.post("/forecast-runs", response_model=RunOut)
-def create_forecast_run(body: RunIn, actor: CurrentActor, request: Request) -> RunOut:
+@router.post("/forecast-runs", response_model=ForecastRunOut)
+def create_forecast_run(
+    body: ForecastRunIn, actor: CurrentActor, request: Request
+) -> ForecastRunOut:
     """Compute a forecast and store the run (task 19).
 
     Idempotent per tenant and ``client_request_id``: resubmitting the same
