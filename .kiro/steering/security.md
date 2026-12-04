@@ -44,6 +44,14 @@
   environment. Settings validation refuses to start when it is enabled with
   `MEMREDA_ENV=prod`, and the authenticator refuses construction outside
   `dev`/`test`. Mint tokens with `python -m memreda.devtoken`.
+- **Demo access** (`MEMREDA_DEMO_ACCESS_ENABLED`, public demonstration only; see
+  `docs/deploy-demo.md`): the documented exception to "every route requires
+  authentication". `GET /api/v1/demo-access` and `POST /api/v1/demo-access/session`
+  are unauthenticated. The session route exchanges a shared password for a
+  `Demo` token signed with its own secret, pinned to one tenant whose
+  `data_origin` is `demonstration`, with roles `analyst` and `viewer` only.
+  Failed attempts are rate-limited. Settings validation refuses to start with
+  both demo access and development authentication enabled.
 - Roles (initial): `viewer`, `analyst` (upload, map, commit), `approver`
   (approve or reject recommendations), and `admin`.
 - Approval actions require the `approver` role and record the user's identity

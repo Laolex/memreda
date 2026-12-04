@@ -1,0 +1,72 @@
+# Public demonstration: synthetic data only (docs/deploy-demo.md).
+# Secrets come from deploy/.env.demo, generated on the server by deploy/init-demo-env.sh and
+# never committed. Only Caddy publishes ports; PostgreSQL and the API are internal.
+name: memreda-demo
+services:
+  postgres:
+    image: postgres:16.15-bookworm
+    restart: unless-stopped
+    env_file: .env.demo
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_DB: postgres
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ../docker/postgres/initdb:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d postgres"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+      start_period: 10s
+    networks: [internal]
+
+  api:
+    build:
+      context: ..
+      dockerfile: deploy/api.Dockerfile
+    restart: unless-stopped
+    env_file: .env.demo
+    environment:
+      MEMREDA_ENV: prod
+      MEMREDA_DB_HOST: postgres
+      MEMREDA_DB_PORT: "5432"
+      MEMREDA_DEV_AUTH_ENABLED: "false"
+      MEMREDA_DEMO_ACCESS_ENABLED: "true"
+      # Judges hold the analyst role and can upload; keep files small on a shared demo host.
+      MEMREDA_INGEST_MAX_FILE_BYTES: "1048576"
+      # Reproducibility metadata; without these, runs are flagged code_version_unknown.
+      MEMREDA_GIT_SHA: ${MEMREDA_GIT_SHA:-}
+      MEMREDA_LOCK_SHA256: ${MEMREDA_LOCK_SHA256:-}
+      MEMREDA_OBJECT_STORE_PATH: /app/backend/var/objects
+    volumes:
+      - objects:/app/backend/var/objects
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [internal]
+
+  web:
+    build:
+      context: ..
+      dockerfile: deploy/web.Dockerfile
+    restart: unless-stopped
+    environment:
+      MEMREDA_DOMAIN: ${MEMREDA_DOMAIN:?set MEMREDA_DOMAIN, e.g. memreda.xyz}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on: [api]
+    networks: [internal]
+
+networks:
+  internal:
+
+volumes:
+  pgdata:
+  objects:
+  caddy-data:
+  caddy-config:

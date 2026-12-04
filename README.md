@@ -84,6 +84,11 @@ use needs `cd frontend && pnpm exec playwright install chromium`).
 `make help` lists all targets. Pass pytest arguments with `K` (for `-k`) and
 `ARGS`, for example `make test-unit K="config"` or `make test ARGS="-x -vv"`.
 
+### Public demonstration
+The demo at https://memreda.xyz uses synthetic data only. Sign in with the
+judge password from the submission. Deployment, judge access and teardown are
+described in [docs/deploy-demo.md](docs/deploy-demo.md).
+
 ## Database roles
 
 The container's init script (`docker/postgres/initdb/`) creates two
