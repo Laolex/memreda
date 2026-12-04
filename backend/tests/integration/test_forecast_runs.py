@@ -11,7 +11,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import replace
 from datetime import timedelta
-from typing import Any
+from typing import Any, cast
 from uuid import UUID, uuid4
 
 import pytest
@@ -312,3 +312,87 @@ def test_a_viewer_cannot_store_runs_and_only_the_service_policy_can_be_requested
         svc.create_run(analyst(shop["tenant"]), request(shop, policy_id="rule_v1"))
     assert caught.value.code == "unknown_policy"
     assert count(app_engine, shop["tenant"])["forecast_run"] == 0
+
+
+# ---------------------------------------------------------------- HTTP layer
+
+
+def http_run(
+    api: Api,
+    shop: dict[str, Any],
+    key: UUID,
+    *,
+    products: list[str] | None = None,
+    origin: str = ORIGIN.isoformat(),
+    horizon_days: int = 7,
+    expect: int = 200,
+) -> dict[str, Any]:
+    product_ids = [str(p) for p in shop["products"]] if products is None else products
+    body = {
+        "client_request_id": str(key),
+        "store_id": shop["store"],
+        "product_ids": product_ids,
+        "origin_date": origin,
+        "horizon_days": horizon_days,
+    }
+    return cast(dict[str, Any], api.post("/api/v1/forecast-runs", body, expect=expect))
+
+
+def test_http_create_run_stores_and_returns_shape(api: Api, shop: dict[str, Any]) -> None:
+    key = uuid4()
+    out = http_run(api, shop, key)
+    assert out["created"] is True
+    assert out["status"] == "completed_with_failures"  # NEVER-SOLD has no demand
+    assert out["run_id"] is not None
+    assert out["run_sha256"] != "0" * 64
+    assert out["request_sha256"] is not None
+    assert out["content_sha256"] is not None
+    assert out["config_sha256"] is not None
+    assert out["data_origin"] == "live"
+    assert out["series_requested"] == 3
+    assert out["series_produced"] == 2  # MILK and BREAD have data; NEVER-SOLD does not
+    roles = {s["role"] for s in out["series"]}
+    assert roles == {"primary", "baseline"}
+    primary = next(s for s in out["series"] if s["role"] == "primary")
+    assert primary["points"] == 7  # one per horizon day
+    assert primary["model_id"] is not None
+    # NEVER-SOLD series is not_produced with a reason code
+    never_sold = next(s for s in out["series"] if s["product_id"] == str(shop["products"][2]))
+    assert never_sold["outcome"] == "not_produced"
+    assert never_sold["reason_code"] is not None
+
+
+def test_http_run_is_idempotent(api: Api, shop: dict[str, Any]) -> None:
+    key = uuid4()
+    first = http_run(api, shop, key)
+    assert first["created"] is True
+    again = http_run(api, shop, key)
+    assert again["created"] is False
+    assert again["run_id"] == first["run_id"]
+    assert again["run_sha256"] == first["run_sha256"]
+
+
+def test_http_client_request_mismatch_is_409(api: Api, shop: dict[str, Any]) -> None:
+    key = uuid4()
+    http_run(api, shop, key)
+    # Same key, different product list: 409
+    conflict = http_run(api, shop, key, products=[str(shop["products"][0])], expect=409)
+    assert conflict["code"] == "client_request_mismatch"
+
+
+def test_http_run_validation_errors(api: Api, shop: dict[str, Any]) -> None:
+    key = uuid4()
+    bad = http_run(api, shop, key, products=[], expect=422)
+    assert bad["code"] == "invalid_product_list"
+    key2 = uuid4()
+    bad = http_run(api, shop, key2, horizon_days=0, expect=422)
+    assert bad["code"] == "invalid_horizon"
+    key3 = uuid4()
+    bad = http_run(
+        api,
+        shop,
+        key3,
+        products=[str(shop["products"][0]), str(shop["products"][0])],
+        expect=422,
+    )
+    assert bad["code"] == "duplicate_product"

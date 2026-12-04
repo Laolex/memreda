@@ -20,6 +20,8 @@ from memreda.application.forecasting import (
     ForecastingService,
     PreviewRequest,
     PreviewView,
+    RunOutcome,
+    RunRequest,
     SeriesPreview,
 )
 from memreda.core.auth import CurrentActor
@@ -30,6 +32,7 @@ from memreda.forecasting.api import (
     LEVELS,
     QUANTILE_GRID_ID,
     REASON_TEXT,
+    SLICE_V0,
     DayForecast,
     ReasonCode,
     RoleResult,
@@ -328,6 +331,88 @@ def _series(s: SeriesPreview) -> SeriesOut:
     )
 
 
+class RunIn(_In):
+    """A request to compute and store a forecast run (task 19). ``client_request_id`` is the
+    idempotency key: one logical operation per tenant, bound to this body."""
+
+    client_request_id: UUID
+    store_id: UUID
+    product_ids: list[UUID]
+    origin_date: date
+    horizon_days: int = 14
+    as_of: datetime | None = None
+    seed: int = 0
+    policy_id: str = SLICE_V0.policy_id
+
+
+class RunSeriesOut(BaseModel):
+    product_id: UUID
+    role: str
+    outcome: str
+    reason_code: str | None
+    model_id: str | None
+    model_version: str | None
+    output_sha256: str | None
+    points: int
+
+
+class RunOut(BaseModel):
+    run_id: UUID
+    created: bool
+    status: str
+    origin_date: date
+    horizon_days: int
+    as_of: datetime | None
+    generated_at: datetime
+    requested_by: str
+    policy_id: str
+    policy_version: str
+    config_sha256: str
+    request_sha256: str
+    content_sha256: str
+    run_sha256: str
+    series_requested: int
+    series_produced: int
+    data_origin: str
+    series: list[RunSeriesOut]
+
+
+def _run_out(outcome: RunOutcome) -> RunOut:
+    run = outcome.run
+    return RunOut(
+        run_id=run.id,
+        created=outcome.created,
+        status=run.status,
+        origin_date=run.origin_date,
+        horizon_days=run.horizon_days,
+        as_of=run.as_of,
+        generated_at=run.generated_at,
+        requested_by=run.requested_by,
+        policy_id=run.policy_id,
+        policy_version=run.policy_version,
+        config_sha256=run.config_sha256,
+        request_sha256=run.request_sha256,
+        content_sha256=run.content_sha256,
+        run_sha256=run.run_sha256,
+        series_requested=run.series_requested,
+        series_produced=run.series_produced,
+        data_origin=run.data_origin,
+        series=[
+            RunSeriesOut(
+                product_id=s.product_id,
+                role=s.role,
+                outcome=s.outcome,
+                reason_code=s.reason_code,
+                model_id=s.model_id,
+                model_version=s.model_version,
+                output_sha256=s.output_sha256,
+                points=len(s.points),
+            )
+            for s in run.series
+        ],
+    )
+
+
 def _preview(view: PreviewView) -> PreviewOut:
     produced = sum(1 for s in view.series if s.produced)
     return PreviewOut(
@@ -386,3 +471,27 @@ def create_forecast_preview(body: PreviewIn, actor: CurrentActor, request: Reque
         ),
     )
     return _preview(view)
+
+
+@router.post("/forecast-runs", response_model=RunOut)
+def create_forecast_run(body: RunIn, actor: CurrentActor, request: Request) -> RunOut:
+    """Compute a forecast and store the run (task 19).
+
+    Idempotent per tenant and ``client_request_id``: resubmitting the same
+    request key returns the stored run without recomputing (``created`` is false).
+    A different body with the same key is a 409.
+    """
+    outcome = _service(request).create_run(
+        actor,
+        RunRequest(
+            client_request_id=body.client_request_id,
+            store_id=body.store_id,
+            product_ids=tuple(body.product_ids),
+            origin_date=body.origin_date,
+            horizon_days=body.horizon_days,
+            as_of=body.as_of,
+            seed=body.seed,
+            policy_id=body.policy_id,
+        ),
+    )
+    return _run_out(outcome)
