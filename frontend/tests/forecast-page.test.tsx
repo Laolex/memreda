@@ -333,3 +333,22 @@ describe("the headline", () => {
     expect(card.querySelector(".headline")).toHaveTextContent("2026-03-02: median 9 each, 80% interval 5–13.");
   });
 });
+
+describe("saving a preview as a stored run", () => {
+  it("sends the preview's exact request, including its knowledge time, and links the run", async () => {
+    const stored = { run_id: "run-1", created: true, content_sha256: preview().content_sha256 };
+    const { impl } = stubFetch(routes({ [`${V1}/forecast-runs`]: { status: 201, body: stored } }));
+    renderPage();
+    const result = await computeFor(["SKU-A"]);
+    await userEvent.click(within(result).getByRole("button", { name: "Save as forecast run" }));
+    expect(await within(result).findByRole("link", { name: /^run-1/ })).toHaveAttribute("href", "/runs/run-1");
+    expect(within(result).getByText(/content hash equals this preview's/)).toBeInTheDocument();
+    const call = impl.mock.calls.find((c) => typeof c[0] === "string" && c[0].endsWith("/forecast-runs"));
+    expect(JSON.parse(call?.[1]?.body as string)).toMatchObject({
+      store_id: preview().store.id,
+      origin_date: preview().origin_date,
+      as_of: preview().as_of,
+      policy_id: "slice_v0",
+    });
+  });
+});

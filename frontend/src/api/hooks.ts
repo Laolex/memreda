@@ -31,6 +31,14 @@ import type {
   Store,
   UnresolvedReference,
   BatchSummary,
+  Backtest,
+  BacktestRequest,
+  ForecastRunCreated,
+  ForecastRunRequest,
+  RunDetail,
+  RunPage,
+  StoredSeries,
+  VerifyResult,
 } from "./types";
 
 const V1 = "/api/v1";
@@ -347,3 +355,49 @@ export const useForecastPreview = () =>
   useMutation({
     mutationFn: (input: PreviewRequest) => api.post<Preview>(`${V1}/forecast-previews`, input),
   });
+
+// ---------------------------------------------------------------- stored forecast runs (task 20)
+export const useRuns = (store: string, limit = 20) =>
+  useQuery({
+    queryKey: ["runs", store, limit],
+    queryFn: ({ signal }) =>
+      api.get<RunPage>(`${V1}/forecast-runs`, { ...(store ? { store_id: store } : {}), limit }, signal),
+  });
+
+export const useRun = (id: string | undefined) =>
+  useQuery({
+    queryKey: ["run", id ?? ""],
+    enabled: Boolean(id),
+    queryFn: ({ signal }) => api.get<RunDetail>(`${V1}/forecast-runs/${id ?? ""}`, undefined, signal),
+  });
+
+export const useStoredSeries = (id: string | undefined) =>
+  useQuery({
+    queryKey: ["stored-series", id ?? ""],
+    enabled: Boolean(id),
+    queryFn: ({ signal }) =>
+      api.get<StoredSeries>(`${V1}/forecast-series/${id ?? ""}`, undefined, signal),
+  });
+
+/** Stores the forecast as an immutable run. Idempotent per ``client_request_id``. */
+export const useCreateRun = () => {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (input: ForecastRunRequest) =>
+      api.post<ForecastRunCreated>(`${V1}/forecast-runs`, input),
+    onSuccess: () => client.invalidateQueries({ queryKey: ["runs"] }),
+  });
+};
+
+/** Recomputes a stored run at its stored knowledge time. Writes nothing. */
+export const useVerifyRun = () =>
+  useMutation({
+    mutationFn: (runId: string) => api.post<VerifyResult>(`${V1}/forecast-runs/${runId}/verify`),
+  });
+
+/** A backtest is computed on request and not stored. */
+export const useBacktest = () =>
+  useMutation({
+    mutationFn: (input: BacktestRequest) => api.post<Backtest>(`${V1}/backtests`, input),
+  });
+

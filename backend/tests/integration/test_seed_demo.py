@@ -273,3 +273,39 @@ def test_the_forecasting_store_supports_a_baseline_comparison(
     pooled = comparison["comparisons"]["seasonal_naive"]["pooled"]
     assert pooled["withheld"] is False
     assert pooled["skill_interval"] is not None
+
+
+def test_the_demo_run_is_stored_once_through_the_pipeline_and_labelled(
+    seeded: SeedReport, demo_settings: Settings, app_engine: Engine, clock: FixedClock,
+    seed_key: str,
+) -> None:  # fmt: skip
+    """``seed-demo-run`` stores a real run for the forecasting store as a service account; a
+    second call on the same data returns it (idempotent request id)."""
+    from datetime import timedelta
+
+    from memreda.seed import seed_demo_run
+
+    clock.advance(timedelta(seconds=1))  # a run reads strictly before now (I-D11)
+    first = seed_demo_run(demo_settings, app_engine, clock, key=seed_key)
+    assert first is not None
+    assert first.created
+    run = first.run
+    assert run.data_origin == "demonstration"
+    assert run.requested_by == "demo-seeder"
+    assert run.actor_kind == "service"
+    assert run.store_id == seeded.forecast_store_id
+    assert run.series_requested == len(FORECAST_SKUS)
+    intended = sum(1 for *_, outcome in FORECAST_SKUS if outcome == "produced")
+    assert run.series_produced == intended  # the seeder's documented outcomes, unchanged
+    again = seed_demo_run(demo_settings, app_engine, clock, key=seed_key)
+    assert again is not None
+    assert not again.created
+    assert again.run.id == run.id
+
+
+def test_no_demo_run_without_a_demo_tenant(
+    demo_settings: Settings, app_engine: Engine, clock: FixedClock
+) -> None:
+    from memreda.seed import seed_demo_run
+
+    assert seed_demo_run(demo_settings, app_engine, clock, key=f"absent-{uuid4()}") is None

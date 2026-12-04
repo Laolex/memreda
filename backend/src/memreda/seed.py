@@ -35,7 +35,9 @@ from sqlalchemy import Engine, text
 
 from memreda.app import create_app
 from memreda.application.catalog import CatalogService, NewProduct, NewStore, NewTerms
+from memreda.application.forecasting import ForecastingService, RunOutcome, RunRequest
 from memreda.application.ingestion import IngestionService, StagedUpload
+from memreda.application.workspace import WorkspaceService
 from memreda.core.clock import Clock
 from memreda.core.config import Settings
 from memreda.core.identity import Actor, ActorKind, Role
@@ -406,6 +408,62 @@ def seed_demo(
         batches,
         tuple(incomplete),
         forecast_store_id=forecast_store.id,
+    )
+
+
+DEMO_RUN_HORIZON_DAYS = 14
+
+
+def seed_demo_run(
+    settings: Settings, engine: Engine, clock: Clock, *, key: str = DEMO_KEY
+) -> RunOutcome | None:
+    """Store one forecast run for the demonstration forecasting store, through the same
+    pipeline as any user request, as the ``demo-seeder`` service account.
+
+    The origin is the store's latest committed data date. The request id is derived from the
+    tenant, store, origin and horizon, so a second call on the same data returns the stored run
+    instead of creating another. Returns None when there is no complete demo tenant yet.
+    """
+    tenant_id = next(
+        (
+            candidate
+            for candidate in (demo_tenant_id(attempt, key) for attempt in range(MAX_ATTEMPTS))
+            if _seed_state(engine, candidate) == "complete"
+        ),
+        None,
+    )
+    if tenant_id is None:
+        return None
+    app = create_app(settings, engine=engine, clock=clock)
+    catalog: CatalogService = app.state.catalog
+    workspace: WorkspaceService = app.state.workspace
+    forecasting: ForecastingService = app.state.forecasting
+    seeder = Actor(
+        subject="demo-seeder",
+        tenant_id=tenant_id,
+        kind=ActorKind.SERVICE,
+        roles=frozenset({Role.ANALYST}),
+        auth_method="seed",
+    )
+    store = next(s for s in catalog.list_stores(seeder, None, 200) if s.code == FORECAST_STORE[0])
+    by_sku = {p.sku: p for p in catalog.list_products(seeder, None, 200, query="DEMO-FC")}
+    products = tuple(by_sku[sku].id for sku, *_ in FORECAST_SKUS if sku in by_sku)
+    window = workspace.data_quality(seeder, store.id, None, None, None).window
+    if window is None or not products:
+        return None
+    origin = window[1]
+    request_id = uuid5(
+        tenant_id, f"demo-run:{store.id}:{origin.isoformat()}:{DEMO_RUN_HORIZON_DAYS}"
+    )
+    return forecasting.create_run(
+        seeder,
+        RunRequest(
+            client_request_id=request_id,
+            store_id=store.id,
+            product_ids=products,
+            origin_date=origin,
+            horizon_days=DEMO_RUN_HORIZON_DAYS,
+        ),
     )
 
 

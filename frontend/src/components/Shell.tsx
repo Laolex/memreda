@@ -8,11 +8,11 @@ import { ErrorPanel, Loading } from "./ui";
 /** The five workspaces. `match` lists the path prefixes that belong to each one, so the
  * sidebar stays highlighted on sub-pages (for example /import/:batchId is in Data). */
 export const WORKSPACES = [
-  { to: "/", label: "Overview", match: [] as string[], hint: "Tenant, data and activity" },
-  { to: "/import", label: "Data", match: ["/catalog", "/import", "/quality"], hint: "Catalog, imports, quality" },
-  { to: "/oracle", label: "ORACLE", match: ["/oracle", "/forecast"], hint: "Probabilistic forecasts" },
-  { to: "/evaluation", label: "Evaluation", match: ["/evaluation"], hint: "How good the forecasts are" },
-  { to: "/history", label: "Evidence", match: ["/history"], hint: "Source files, hashes, lineage" },
+  { to: "/", label: "Overview", match: [] as string[], hint: "Store, data and latest run" },
+  { to: "/import", label: "Data Workspace", match: ["/catalog", "/import", "/quality"], hint: "Import, quality, catalog" },
+  { to: "/oracle", label: "ORACLE Forecast Explorer", match: ["/oracle", "/forecast"], hint: "Probabilistic forecasts" },
+  { to: "/evaluation", label: "Evaluation Laboratory", match: ["/evaluation"], hint: "Backtests and benchmark" },
+  { to: "/history", label: "Evidence & History", match: ["/history", "/runs"], hint: "Runs, hashes, source files" },
 ] as const;
 
 /** Pages inside the Data workspace. */
@@ -111,7 +111,7 @@ export function Shell() {
         <OriginBanner origin={data.data_origin as "live" | "demonstration"} tenant={data.tenant_name} />
         <header className="topbar">
           <span className="crumb">{current}</span>
-          {current === "Data" ? (
+          {current === "Data Workspace" ? (
             <nav aria-label="Data sections" className="subnav">
               {DATA_SECTIONS.map((s) => (
                 <NavLink key={s.to} to={s.to} className={({ isActive }) => (isActive ? "active" : "")}>

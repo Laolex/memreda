@@ -11,7 +11,7 @@ from memreda.core.clock import SystemClock
 from memreda.core.config import Settings
 from memreda.core.db import create_db_engine
 from memreda.core.tenants import create_tenant
-from memreda.seed import seed_demo
+from memreda.seed import seed_demo, seed_demo_run
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -22,6 +22,10 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser(
         "seed-demo",
         help="create the demonstration tenant with SYNTHETIC data (labelled, never live)",
+    )
+    sub.add_parser(
+        "seed-demo-run",
+        help="store one forecast run for the demonstration forecasting store (idempotent)",
     )
     args = parser.parse_args(argv)
 
@@ -38,6 +42,17 @@ def main(argv: list[str] | None = None) -> int:
                 else (f"created: {report.products} products, {report.batches} batches")
             )
             print(f"demonstration tenant {report.tenant_id} ({note})")
+        elif args.command == "seed-demo-run":
+            outcome = seed_demo_run(Settings(), engine, SystemClock())
+            if outcome is None:
+                print("no complete demonstration tenant with forecasting data; nothing stored")
+            else:
+                state = "stored" if outcome.created else "already stored"
+                run = outcome.run
+                print(
+                    f"demonstration forecast run {run.id} ({state}): origin {run.origin_date}, "
+                    f"{run.series_produced} of {run.series_requested} products forecast"
+                )
     finally:
         engine.dispose()
     return 0

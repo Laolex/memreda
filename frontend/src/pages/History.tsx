@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useParams, useSearchParams } from "react-router-dom";
+import { RunList } from "./Runs";
 
 import { useBatch, useBatchesInfinite, useDataQuality, useMe } from "../api/hooks";
 import type { BatchDetail, BatchEvent, DataQuality } from "../api/types";
@@ -12,6 +13,7 @@ import {
   Hash,
   Loading,
   OriginBadge,
+  PageHeader,
   QueryState,
   SectionTitle,
   StateBadge,
@@ -30,25 +32,55 @@ const STATES = ["", "committed", "retracted", "validated", "uploaded", "rejected
 
 export function HistoryPage() {
   const { batchId } = useParams();
+  const [params, setParams] = useSearchParams();
+  const tab = params.get("tab") === "imports" ? "imports" : "runs";
   const me = useMe();
+  if (batchId) {
+    return (
+      <div className="stack">
+        <PageHeader eyebrow="Evidence & History" title="Evidence" />
+        {me.data?.data_origin === "demonstration" ? <DemoNotice /> : null}
+        <BatchHistory id={batchId} />
+      </div>
+    );
+  }
   return (
     <div className="stack">
-      <div>
-        <h1>Evidence</h1>
-        <p className="muted lede">
-          Every import, with its original file and fingerprint. Open one to see each row as it
-          was read.
-        </p>
-      </div>
+      <PageHeader
+        eyebrow="Evidence & History"
+        title="Evidence"
+        lede="Stored forecast runs with their hashes and model chains, and every import with its original file. Each step links to the one before it."
+      />
       <ol className="chain" aria-label="Evidence chain">
         <li>Source file · SHA-256</li>
         <li>Import batch · mapping profile version</li>
         <li>Raw rows · row issues</li>
         <li>Observations · as known at</li>
-        <li>ORACLE forecast · input hash</li>
+        <li>Forecast run · input and output hashes</li>
       </ol>
       {me.data?.data_origin === "demonstration" ? <DemoNotice /> : null}
-      {batchId ? <BatchHistory id={batchId} /> : <BatchList />}
+      <div className="tabs" role="tablist" aria-label="Evidence">
+        {(
+          [
+            ["runs", "Forecast runs"],
+            ["imports", "Import batches"],
+          ] as const
+        ).map(([key, label]) => (
+          <button
+            key={key}
+            type="button"
+            role="tab"
+            aria-selected={tab === key}
+            className={`tab${tab === key ? " active" : ""}`}
+            onClick={() => {
+              setParams(key === "runs" ? {} : { tab: key });
+            }}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      {tab === "runs" ? <RunList /> : <BatchList />}
     </div>
   );
 }
@@ -211,7 +243,7 @@ function BatchDetailView({ b }: { b: BatchDetail }) {
   return (
     <>
       <p>
-        <Link to="/history">← All history</Link>
+        <Link to="/history?tab=imports">← All imports</Link>
       </p>
       <section className="card stack">
         <SectionTitle>

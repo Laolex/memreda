@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { useDataQuality, useForecastPreview, useMe, useProducts } from "../api/hooks";
+import { useCreateRun, useDataQuality, useForecastPreview, useMe, useProducts } from "../api/hooks";
 import type {
   Preview,
   PreviewDay,
@@ -101,10 +101,16 @@ export function ForecastPage() {
   return (
     <div className="stack">
       <div>
-        <h1>ORACLE</h1>
-        <p className="muted lede">
-          Pick products, then compute. Each forecast is a range of likely demand, not one number.
-        </p>
+        <div className="page-header">
+          <div>
+            <div className="eyebrow">ORACLE Forecast Explorer</div>
+            <h1>ORACLE</h1>
+            <p className="lede">
+              Choose products, then compute. Each forecast is a range of likely demand, not one
+              number, computed from the sales history as known now.
+            </p>
+          </div>
+        </div>
       </div>
 
       <div className="oracle-layout">
@@ -286,6 +292,7 @@ function PreviewResult({ preview }: { preview: Preview }) {
       {preview.data_origin === "demonstration" ? (
         <DemoNotice>Synthetic demonstration data. These forecasts describe nothing real.</DemoNotice>
       ) : null}
+      <SaveRun preview={preview} />
       <div className="product-tabs" role="tablist" aria-label="Forecast products">
         {preview.series.map((s) => (
           <button
@@ -326,6 +333,64 @@ function PreviewResult({ preview }: { preview: Preview }) {
         </dl>
       </details>
     </section>
+  );
+}
+
+function newRequestId(): string {
+  return typeof crypto !== "undefined" && "randomUUID" in crypto
+    ? crypto.randomUUID()
+    : "10000000-1000-4000-8000-100000000000".replace(/[018]/g, (c) =>
+        (Number(c) ^ (Math.floor(Math.random() * 16) >> (Number(c) / 4))).toString(16),
+      );
+}
+
+/** Stores this exact request as an immutable run. The run reads the same knowledge time as
+ * the preview, so its content hash must equal the preview's (I-F22); the screen shows both. */
+function SaveRun({ preview }: { preview: Preview }) {
+  const save = useCreateRun();
+  const [requestId] = useState(newRequestId);
+  const run = save.data;
+  return (
+    <div className="panel panel-info save-run">
+      {run ? (
+        <span role="status">
+          <strong>Stored as run </strong>
+          <Link to={`/runs/${run.run_id}`} className="num">
+            {shortHash(run.run_id)}
+          </Link>
+          {run.created ? "" : " (already stored earlier)"}.{" "}
+          {run.content_sha256 === preview.content_sha256
+            ? "Its content hash equals this preview's."
+            : "Its content hash differs from this preview's."}
+        </span>
+      ) : (
+        <span className="muted small">
+          This preview is not stored. Save it to keep an immutable, verifiable record.
+        </span>
+      )}
+      {run ? null : (
+        <button
+          type="button"
+          className="secondary"
+          disabled={save.isPending}
+          onClick={() => {
+            save.mutate({
+              client_request_id: requestId,
+              store_id: preview.store.id,
+              product_ids: preview.series.map((x) => x.product.id),
+              origin_date: preview.origin_date,
+              horizon_days: preview.horizon_days,
+              as_of: preview.as_of,
+              seed: preview.seed,
+              policy_id: preview.policy.policy_id,
+            });
+          }}
+        >
+          {save.isPending ? "Saving…" : "Save as forecast run"}
+        </button>
+      )}
+      {save.isError ? <ErrorPanel error={save.error} /> : null}
+    </div>
   );
 }
 

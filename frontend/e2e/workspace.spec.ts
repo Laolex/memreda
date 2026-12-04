@@ -31,6 +31,8 @@ function nav(page: Page, name: string) {
         return;
       }
       await main.getByRole("link", { name: new RegExp(`^${WORKSPACE_FOR[name] ?? name}`) }).click();
+      // Evidence opens on forecast runs; import history is its second tab.
+      if (name === "History") await page.getByRole("tab", { name: "Import batches" }).click();
     },
   };
 }

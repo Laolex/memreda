@@ -4,6 +4,8 @@ import {
   useBatches,
   useCatalogFindings,
   useCatalogSummary,
+  useRun,
+  useRuns,
   useDataQuality,
   useUnresolved,
 } from "../api/hooks";
@@ -12,6 +14,8 @@ import { QualityBar } from "../components/QualityBar";
 import {
   Badge,
   Empty,
+  PageHeader,
+  StatTile,
   OriginBadge,
   QueryState,
   SectionTitle,
@@ -28,38 +32,67 @@ export function CommandCenter() {
   const batches = useBatches(storeId, [], 5);
   const quality = useDataQuality(storeId, "", "", "");
   const unresolved = useUnresolved(storeId);
+  const runs = useRuns(storeId, 1);
+  const latest = runs.data?.items[0];
+  const totals = quality.data?.totals;
+  const knownDays = totals ? totals.observed_days + totals.observed_zero_days : 0;
+  const allDays = totals ? knownDays + totals.missing_days : 0;
+  const known =
+    totals && allDays > 0
+      ? { known: knownDays, total: allDays, pct: ((100 * knownDays) / allDays).toFixed(0) }
+      : null;
 
   return (
     <div className="stack">
-      <div>
-        <h1>Overview</h1>
-        <p className="muted lede">
-          Unreliable retail data in, explainable forecasts out. Missing days stay unknown, and
-          every number leads back to its source row.
-        </p>
+      <PageHeader
+        eyebrow="Overview"
+        title="Overview"
+        lede={
+          store
+            ? `${store.code} · ${store.name} (${store.timezone}). Unreliable retail data in, explainable forecasts out: unknown days stay unknown, and every number leads back to its source row.`
+            : "Unreliable retail data in, explainable forecasts out."
+        }
+        actions={
+          <Link to="/oracle" className="button-link">
+            Open ORACLE
+          </Link>
+        }
+      />
+      <div className="tiles" aria-label="Key figures">
+        <StatTile
+          label="Products"
+          value={summary.data ? summary.data.products : "…"}
+          note={summary.data ? `${String(summary.data.aliases)} POS aliases` : undefined}
+        />
+        <StatTile
+          label="Product-days known"
+          value={known === null ? "—" : known.pct}
+          unit={known === null ? undefined : "%"}
+          note={
+            known === null
+              ? "No committed sales for this store"
+              : `${String(known.known)} of ${String(known.total)} (observed or true zero)`
+          }
+        />
+        <StatTile
+          label="Unknown product-days"
+          value={quality.data ? quality.data.totals.missing_days : "…"}
+          tone={quality.data && quality.data.totals.missing_days > 0 ? "warn" : undefined}
+          note="Never counted as zero"
+        />
+        <StatTile
+          label="Latest forecast run"
+          value={latest ? `${String(latest.series_produced)}/${String(latest.series_requested)}` : "—"}
+          note={
+            latest
+              ? `products forecast, origin ${latest.origin_date}`
+              : runs.isPending
+                ? "Loading…"
+                : "No stored run for this store"
+          }
+        />
       </div>
-      <ol className="flow" aria-label="How Memreda works">
-        <li>
-          <Link to="/import">Data</Link>
-          <span>Import CSV files</span>
-        </li>
-        <li>
-          <Link to="/quality">Quality</Link>
-          <span>See which days are known</span>
-        </li>
-        <li>
-          <Link to="/oracle">ORACLE</Link>
-          <span>Forecast demand as a range</span>
-        </li>
-        <li>
-          <Link to="/evaluation">Evaluation</Link>
-          <span>Check forecast quality</span>
-        </li>
-        <li>
-          <Link to="/history">Evidence</Link>
-          <span>Trace any number</span>
-        </li>
-      </ol>
+      {latest ? <LatestRunCard runId={latest.run_id} /> : null}
 
       {!loading && !store ? (
         <section className="card">
@@ -214,6 +247,86 @@ export function CommandCenter() {
           }
         </QueryState>
       </section>
+    </div>
+  );
+}
+
+/** Forecast coverage of the latest stored run: how many products were forecast, and why the
+ * others were not. Counts come from the stored run, not from a new computation. */
+function LatestRunCard({ runId }: { runId: string }) {
+  const run = useRun(runId);
+  return (
+    <section className="card" aria-labelledby="latest-run">
+      <SectionTitle aside={<Link to={`/runs/${runId}`}>Open run</Link>}>
+        <span id="latest-run">Forecast coverage (latest stored run)</span>
+      </SectionTitle>
+      <QueryState query={run} label="Loading run">
+        {(r) => {
+          const primaries = r.series.filter((x) => x.role === "primary");
+          const reasons = new Map<string, number>();
+          for (const x of primaries) {
+            if (x.outcome !== "produced") {
+              const code = x.reason_code ?? "unknown";
+              reasons.set(code, (reasons.get(code) ?? 0) + 1);
+            }
+          }
+          const models = new Map<string, number>();
+          for (const x of primaries) {
+            if (x.model_id) models.set(x.model_id, (models.get(x.model_id) ?? 0) + 1);
+          }
+          return (
+            <div className="grid-3">
+              <div>
+                <h3>Eligibility</h3>
+                <p className="muted small">
+                  {r.series_produced} of {r.series_requested} products forecast · origin {r.origin_date}{" "}
+                  · data as known at {formatInstant(r.as_of)}
+                </p>
+                <QualityBarLike produced={r.series_produced} total={r.series_requested} />
+              </div>
+              <div>
+                <h3>Why products were not forecast</h3>
+                {reasons.size === 0 ? (
+                  <p className="muted small">Every requested product was forecast.</p>
+                ) : (
+                  <ul className="reasons">
+                    {[...reasons.entries()].map(([code, n]) => (
+                      <li key={code}>
+                        <code>{code}</code>
+                        <span className="num">{n}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+              <div>
+                <h3>Models used</h3>
+                <ul className="reasons">
+                  {[...models.entries()].map(([m, n]) => (
+                    <li key={m}>
+                      <code>{m}</code>
+                      <span className="num">{n}</span>
+                    </li>
+                  ))}
+                </ul>
+                <p className="muted small">
+                  Policy <code>{r.policy_id}</code> v{r.policy_version}
+                </p>
+              </div>
+            </div>
+          );
+        }}
+      </QueryState>
+    </section>
+  );
+}
+
+function QualityBarLike({ produced, total }: { produced: number; total: number }) {
+  const pct = total > 0 ? (100 * produced) / total : 0;
+  return (
+    <div className="qbar" role="img" aria-label={`${String(produced)} of ${String(total)} products forecast`}>
+      <span className="qseg qseg-observed" style={{ width: `${String(pct)}%` }} />
+      <span className="qseg" style={{ width: `${String(100 - pct)}%`, background: "var(--warn-soft)" }} />
     </div>
   );
 }

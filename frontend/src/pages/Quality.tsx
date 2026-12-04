@@ -10,8 +10,9 @@ import {
   Badge,
   DemoNotice,
   Empty,
-  QueryState,
+  PageHeader,
   QuantityCell,
+  QueryState,
   SectionTitle,
 } from "../components/ui";
 import { formatInstant, localInputToUtcIso, percent } from "../lib/format";
@@ -43,7 +44,7 @@ export function QualityPage() {
 
   return (
     <div className="stack">
-      <h1>Data Quality</h1>
+      <PageHeader eyebrow="Data Workspace" title="Data Quality" lede="Every product-day is observed, a true zero (inside a coverage claim) or unknown. Unknown is never counted as zero." />
       {me.data?.data_origin === "demonstration" ? <DemoNotice /> : null}
       {!store ? (
         <Empty title="No store selected">Create or select a store to inspect its data quality.</Empty>

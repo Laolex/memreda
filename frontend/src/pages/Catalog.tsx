@@ -14,7 +14,7 @@ import {
 } from "../api/hooks";
 import type { Product } from "../api/types";
 import { useStoreSelection } from "../auth/store-selection";
-import { Badge, DemoNotice, Empty, QueryState, SectionTitle } from "../components/ui";
+import { Badge, DemoNotice, Empty, PageHeader, QueryState, SectionTitle } from "../components/ui";
 import { formatDecimal, formatKobo, visibleWhitespace } from "../lib/format";
 import { ResolveAlias } from "./ResolveAlias";
 
@@ -43,7 +43,7 @@ export function CatalogPage() {
 
   return (
     <div className="stack">
-      <h1>Catalog</h1>
+      <PageHeader eyebrow="Data Workspace" title="Catalog" lede="Products, POS aliases, unit conversions and supplier terms that imports are matched against." />
       {me.data?.data_origin === "demonstration" ? <DemoNotice /> : null}
       <QueryState query={summary} label="Loading catalog summary">
         {(s) => (

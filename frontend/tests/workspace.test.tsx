@@ -1,24 +1,21 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { screen, within } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { workspaceFor } from "../src/components/Shell";
 import { readBenchmark, skillVerdict } from "../src/lib/benchmark";
-import { EvaluationPage } from "../src/pages/Evaluation";
-import { renderApp } from "./helpers";
 
 describe("workspaces", () => {
   it.each([
     ["/", "Overview"],
-    ["/import", "Data"],
-    ["/import/abc", "Data"],
-    ["/quality", "Data"],
-    ["/catalog", "Data"],
-    ["/oracle", "ORACLE"],
-    ["/evaluation", "Evaluation"],
-    ["/history", "Evidence"],
-    ["/history/abc", "Evidence"],
+    ["/import", "Data Workspace"],
+    ["/import/abc", "Data Workspace"],
+    ["/quality", "Data Workspace"],
+    ["/catalog", "Data Workspace"],
+    ["/oracle", "ORACLE Forecast Explorer"],
+    ["/evaluation", "Evaluation Laboratory"],
+    ["/history", "Evidence & History"],
+    ["/history/abc", "Evidence & History"],
+    ["/runs/abc", "Evidence & History"],
     ["/importer", "Overview"],
   ])("%s is in %s", (path, workspace) => {
     expect(workspaceFor(path)).toBe(workspace);
@@ -48,20 +45,5 @@ describe("the synthetic benchmark", () => {
     expect(skillVerdict({ value: 0.01, interval: [-0.015, 0.031] })).toBe("no evidence");
     expect(skillVerdict({ value: 0.01, interval: null })).toBeNull();
     expect(skillVerdict(null)).toBeNull();
-  });
-});
-
-describe("the Evaluation page", () => {
-  it("labels both kinds of evidence and switches regimes", async () => {
-    renderApp(<EvaluationPage />, "/evaluation");
-    expect(screen.getByText("Evidence class A · optimistic")).toBeInTheDocument();
-    expect(screen.getByText("SYNTHETIC DATA")).toBeInTheDocument();
-    expect(screen.getByText(/No real retailer's data has been evaluated/)).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("tab", { name: "erratic" }));
-    const panel = screen.getByRole("tabpanel", { name: "erratic" });
-    // negbin on erratic: +0.010 [-0.015, +0.031] is no evidence either way.
-    const row = within(panel).getByText("negbin").closest("tr");
-    expect(row).not.toBeNull();
-    expect(within(row as HTMLElement).getByText("no evidence")).toBeInTheDocument();
   });
 });

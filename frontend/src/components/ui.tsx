@@ -215,3 +215,69 @@ export function SectionTitle({ children, aside }: { children: ReactNode; aside?:
     </div>
   );
 }
+
+// ---------------------------------------------------------------- page structure
+/** The header of every workspace page: workspace label, title, one-line purpose, actions. */
+export function PageHeader({
+  eyebrow,
+  title,
+  lede,
+  actions,
+}: {
+  eyebrow: string;
+  title: string;
+  lede?: ReactNode;
+  actions?: ReactNode;
+}) {
+  return (
+    <header className="page-header">
+      <div>
+        <div className="eyebrow">{eyebrow}</div>
+        <h1>{title}</h1>
+        {lede ? <p className="lede">{lede}</p> : null}
+      </div>
+      {actions ? <div className="actions">{actions}</div> : null}
+    </header>
+  );
+}
+
+/** One headline number with its label. ``value`` is shown as given; callers pass real counts. */
+export function StatTile({
+  label,
+  value,
+  unit,
+  note,
+  tone,
+}: {
+  label: string;
+  value: ReactNode;
+  unit?: string;
+  note?: ReactNode;
+  tone?: "good" | "warn" | "bad";
+}) {
+  return (
+    <div className={`tile${tone ? ` tile-${tone}` : ""}`}>
+      <span className="tile-label">{label}</span>
+      <span className="tile-value">
+        {value}
+        {unit ? <small> {unit}</small> : null}
+      </span>
+      {note ? <span className="tile-note">{note}</span> : null}
+    </div>
+  );
+}
+
+/** Horizontal scrolling for wide tables on small screens. */
+export function TableWrap({ children }: { children: ReactNode }) {
+  return <div className="table-wrap">{children}</div>;
+}
+
+/** Shown when there is data but not enough of it to support a number. */
+export function InsufficientEvidence({ title, children }: { title: string; children?: ReactNode }) {
+  return (
+    <div className="insufficient" role="note">
+      <strong>{title}</strong>
+      {children ? <span className="muted">{children}</span> : null}
+    </div>
+  );
+}

@@ -12,6 +12,7 @@ import { ForecastPage } from "./pages/Forecast";
 import { HistoryPage } from "./pages/History";
 import { ImportPage } from "./pages/Import";
 import { QualityPage } from "./pages/Quality";
+import { RunDetailPage } from "./pages/Runs";
 import { SignIn } from "./pages/SignIn";
 
 export function makeQueryClient(): QueryClient {
@@ -36,6 +37,7 @@ function Authenticated() {
           <Route path="quality" element={<QualityPage />} />
           <Route path="history" element={<HistoryPage />} />
           <Route path="history/:batchId" element={<HistoryPage />} />
+          <Route path="runs/:runId" element={<RunDetailPage />} />
           <Route path="oracle" element={<ForecastPage />} />
           <Route path="forecast" element={<Navigate to="/oracle" replace />} />
           <Route path="evaluation" element={<EvaluationPage />} />

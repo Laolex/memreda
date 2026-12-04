@@ -35,6 +35,17 @@ export type PreviewDay = S["DayForecastOut"];
 export type PreviewHistoryDay = S["HistoryDayOut"];
 export type PreviewFlag = S["FlagOut"];
 export type PreviewChainEntry = S["ChainEntryOut"];
+export type RunHeader = S["RunHeaderOut"];
+export type RunPage = S["RunPageOut"];
+export type RunDetail = S["RunDetailOut"];
+export type StoredSeriesSummary = S["StoredSeriesSummaryOut"];
+export type StoredSeries = S["StoredSeriesOut"];
+export type StoredPoint = S["StoredPointOut"];
+export type VerifyResult = S["VerifyOut"];
+export type ForecastRunRequest = S["ForecastRunIn"];
+export type ForecastRunCreated = S["ForecastRunOut"];
+export type BacktestRequest = S["BacktestIn"];
+export type Backtest = S["BacktestOut"];
 
 export type DatasetKind = "sales_daily" | "sales_lines" | "inventory_snapshot";
 export const DATASET_KINDS: readonly { kind: DatasetKind; label: string; help: string }[] = [

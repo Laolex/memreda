@@ -25,6 +25,7 @@ import {
   Hash,
   Loading,
   OriginBadge,
+  PageHeader,
   QueryState,
   SectionTitle,
   StateBadge,
@@ -37,7 +38,7 @@ export function ImportPage() {
   const { batchId } = useParams();
   return (
     <div className="stack">
-      <h1>Data Import</h1>
+      <PageHeader eyebrow="Data Workspace" title="Data Import" lede="Upload a CSV export, map its columns with a versioned profile, review every rejected row, then commit. Nothing is committed until you decide." />
       {batchId ? <BatchWorkflow id={batchId} /> : <UploadStep />}
     </div>
   );
