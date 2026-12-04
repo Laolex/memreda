@@ -12,8 +12,25 @@ async function signIn(page: Page, token: string): Promise<void> {
   await expect(page.getByTestId("origin-banner")).toBeVisible();
 }
 
+/** Go to a page through the sidebar. Data Import, Data Quality and Catalog sit inside the
+ * Data workspace; History is the Evidence workspace and Forecast is ORACLE. */
+const DATA_SECTIONS = new Set(["Data Import", "Data Quality", "Catalog"]);
+const WORKSPACE_FOR: Record<string, string> = { History: "Evidence", Forecast: "ORACLE" };
 function nav(page: Page, name: string) {
-  return page.getByRole("navigation", { name: "Main" }).getByRole("link", { name, exact: true });
+  const main = page.getByRole("navigation", { name: "Main" });
+  return {
+    click: async (): Promise<void> => {
+      if (DATA_SECTIONS.has(name)) {
+        await main.getByRole("link", { name: /^Data/ }).click();
+        await page
+          .getByRole("navigation", { name: "Data sections" })
+          .getByRole("link", { name, exact: true })
+          .click();
+        return;
+      }
+      await main.getByRole("link", { name: new RegExp(`^${WORKSPACE_FOR[name] ?? name}`) }).click();
+    },
+  };
 }
 
 async function post(request: APIRequestContext, token: string, path: string, data: unknown) {
@@ -45,7 +62,7 @@ test.describe("forecast explorer", () => {
     await signIn(page, state.demo.token);
     await chooseStore(page, "DEMO-LAGOS-02");
     await nav(page, "Forecast").click();
-    await expect(page.getByRole("heading", { name: "Forecast", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "ORACLE", exact: true })).toBeVisible();
     await page.getByLabel("Find products").fill("DEMO-FC");
     const picks = page.getByRole("list", { name: "Products to forecast" }).getByRole("checkbox");
     await expect(picks).toHaveCount(12);

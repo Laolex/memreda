@@ -93,7 +93,7 @@ function UploadStep() {
       ) : null}
       {!store ? (
         <Empty title="Create a store first">
-          Imports belong to a store. Create one on the <Link to="/">Command Center</Link>.
+          Imports belong to a store. Create one on the <Link to="/">Overview</Link>.
         </Empty>
       ) : (
         <form onSubmit={submit} className="stack">

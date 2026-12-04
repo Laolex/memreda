@@ -361,7 +361,7 @@ describe("sign-in and the demonstration label", () => {
     renderBare();
     await userEvent.type(screen.getByLabelText("Authorization header value"), "Authorization: Dev good.token");
     await userEvent.click(screen.getByRole("button", { name: "Sign in" }));
-    expect(await screen.findByTestId("origin-banner")).toHaveTextContent("DEMONSTRATION DATA");
+    expect(await screen.findByTestId("origin-banner")).toHaveTextContent("DEMO · SYNTHETIC DATA");
     expect(getToken()).toBe("Dev good.token");
     // the page first asks whether demo access is on (it is not here), then checks the token
     const check = impl.mock.calls.find(([input]) => typeof input === "string" && input.endsWith(`${V1}/me`))?.[1] as RequestInit;
@@ -373,7 +373,7 @@ describe("sign-in and the demonstration label", () => {
     stubFetch({ [`${V1}/me`]: me("live"), [`${V1}/stores`]: { body: [] } });
     renderBare();
     expect(await screen.findByTestId("origin-banner")).toHaveTextContent("Live data");
-    expect(screen.queryByText("DEMONSTRATION DATA")).toBeNull();
+    expect(screen.queryByText("DEMO · SYNTHETIC DATA")).toBeNull();
   });
 
   it("shows a clear error and a way out when the tenant is not provisioned", async () => {

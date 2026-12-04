@@ -33,7 +33,21 @@ export function HistoryPage() {
   const me = useMe();
   return (
     <div className="stack">
-      <h1>History</h1>
+      <div>
+        <h1>Evidence</h1>
+        <p className="muted lede">
+          Every number in Memreda leads back here. Each import keeps its source file byte for byte
+          (with its SHA-256), every raw row as it was read, the findings on each row, and when the
+          data became known. Forecasts in ORACLE list the import batches they read.
+        </p>
+      </div>
+      <ol className="chain" aria-label="Evidence chain">
+        <li>Source file · SHA-256</li>
+        <li>Import batch · mapping profile version</li>
+        <li>Raw rows · row issues</li>
+        <li>Observations · as known at</li>
+        <li>ORACLE forecast · input hash</li>
+      </ol>
       {me.data?.data_origin === "demonstration" ? <DemoNotice /> : null}
       {batchId ? <BatchHistory id={batchId} /> : <BatchList />}
     </div>

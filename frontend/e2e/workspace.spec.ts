@@ -14,9 +14,25 @@ async function signIn(page: Page, token: string): Promise<void> {
   await expect(page.getByTestId("origin-banner")).toBeVisible();
 }
 
-/** A link in the main navigation (the same words also appear as links inside pages). */
+/** Go to a page through the sidebar. Data Import, Data Quality and Catalog sit inside the
+ * Data workspace; History is the Evidence workspace and Forecast is ORACLE. */
+const DATA_SECTIONS = new Set(["Data Import", "Data Quality", "Catalog"]);
+const WORKSPACE_FOR: Record<string, string> = { History: "Evidence", Forecast: "ORACLE" };
 function nav(page: Page, name: string) {
-  return page.getByRole("navigation", { name: "Main" }).getByRole("link", { name, exact: true });
+  const main = page.getByRole("navigation", { name: "Main" });
+  return {
+    click: async (): Promise<void> => {
+      if (DATA_SECTIONS.has(name)) {
+        await main.getByRole("link", { name: /^Data/ }).click();
+        await page
+          .getByRole("navigation", { name: "Data sections" })
+          .getByRole("link", { name, exact: true })
+          .click();
+        return;
+      }
+      await main.getByRole("link", { name: new RegExp(`^${WORKSPACE_FOR[name] ?? name}`) }).click();
+    },
+  };
 }
 
 async function post(
@@ -65,8 +81,8 @@ test.describe("live tenant: a realistic CSV import, end to end", () => {
 
     // --- context: live data, never labelled as a demonstration
     await expect(page.getByTestId("origin-banner")).toContainText("Live data");
-    await expect(page.getByText("DEMONSTRATION DATA")).toHaveCount(0);
-    await expect(page.getByRole("heading", { name: "Command Center" })).toBeVisible();
+    await expect(page.getByText("DEMO · SYNTHETIC DATA")).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: "Overview", exact: true })).toBeVisible();
     await expect(page.getByText("No files imported for this store yet")).toBeVisible();
 
     // --- step 1: no profile exists yet, so the UI says so and offers to create one
@@ -223,11 +239,11 @@ test.describe("live tenant: a realistic CSV import, end to end", () => {
 test.describe("demonstration tenant", () => {
   test("is labelled everywhere and contains every state the screens explain", async ({ page }) => {
     await signIn(page, state.demo.token);
-    await expect(page.getByTestId("origin-banner")).toContainText("DEMONSTRATION DATA");
+    await expect(page.getByTestId("origin-banner")).toContainText("DEMO · SYNTHETIC DATA");
     await expect(page.getByTestId("origin-banner")).toContainText("synthetic");
 
     // Command Center: labelled tenant, seeded batches, quality overview with unknown days
-    await expect(page.getByRole("heading", { name: "Command Center" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Overview", exact: true })).toBeVisible();
     await expect(page.getByText("Demonstration data", { exact: true }).first()).toBeVisible();
     await expect(page.getByText("Demo (seeded)").first()).toBeVisible();
     await expect(page.getByText("Unknown (missing)").first()).toBeVisible();

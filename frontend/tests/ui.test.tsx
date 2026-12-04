@@ -161,14 +161,14 @@ describe("labels", () => {
     expect(screen.getByText("no value")).toBeInTheDocument();
   });
 
-  it("OriginBanner says DEMONSTRATION DATA or Live data, always", () => {
+  it("OriginBanner says DEMO · SYNTHETIC DATA or Live data, always", () => {
     const { unmount } = renderApp(<OriginBanner origin="demonstration" tenant="Synthetic Mart" />);
-    expect(screen.getByTestId("origin-banner")).toHaveTextContent("DEMONSTRATION DATA");
+    expect(screen.getByTestId("origin-banner")).toHaveTextContent("DEMO · SYNTHETIC DATA");
     expect(screen.getByTestId("origin-banner")).toHaveTextContent("not a real retailer");
     unmount();
     renderApp(<OriginBanner origin="live" tenant="Real Mart" />);
     expect(screen.getByTestId("origin-banner")).toHaveTextContent("Live data");
-    expect(screen.getByTestId("origin-banner")).not.toHaveTextContent("DEMONSTRATION");
+    expect(screen.getByTestId("origin-banner")).not.toHaveTextContent("SYNTHETIC");
   });
 });
 

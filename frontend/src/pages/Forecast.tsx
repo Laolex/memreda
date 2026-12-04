@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { Link } from "react-router-dom";
 import { useDataQuality, useForecastPreview, useMe, useProducts } from "../api/hooks";
 import type {
   Preview,
@@ -69,7 +70,7 @@ export function ForecastPage() {
   if (!store) {
     return (
       <div className="page">
-        <h1>Forecast</h1>
+        <h1>ORACLE</h1>
         <Empty title="No store yet">Create a store and import sales history first.</Empty>
       </div>
     );
@@ -100,7 +101,7 @@ export function ForecastPage() {
   return (
     <div className="page stack">
       <div>
-        <h1>Forecast</h1>
+        <h1>ORACLE</h1>
         <p className="muted">
           Demand forecasts for chosen products of {store.name}, computed on request from the sales
           history as it is known now. Nothing is stored. Every forecast is an estimate shown with
@@ -300,7 +301,7 @@ function PreviewResult({ preview }: { preview: Preview }) {
       </div>
       {comparison ? <ComparisonPanel view={comparison} /> : null}
       {preview.series.map((s) => (
-        <SeriesCard key={s.product.id} series={s} />
+        <SeriesCard key={s.product.id} series={s} preview={preview} />
       ))}
     </section>
   );
@@ -504,7 +505,7 @@ function ModelPanel({ role }: { role: PreviewRole }) {
   );
 }
 
-function SeriesCard({ series }: { series: PreviewSeries }) {
+function SeriesCard({ series, preview }: { series: PreviewSeries; preview: Preview }) {
   const [showBaseline, setShowBaseline] = useState(false);
   const { product, primary, baseline } = series;
   const produced = series.outcome === "produced";
@@ -526,6 +527,8 @@ function SeriesCard({ series }: { series: PreviewSeries }) {
         {product.sku} <span className="muted">{product.name}</span>
       </SectionTitle>
 
+      <div className="series-grid">
+      <div className="series-main">
       {produced ? null : (
         <div className="panel panel-warn" role="note">
           <strong>Unknown demand: no forecast is made.</strong> {series.reason_text}{" "}
@@ -579,21 +582,71 @@ function SeriesCard({ series }: { series: PreviewSeries }) {
         }
       />
       <DataSummary summary={series.data_summary} />
-      <details>
-        <summary>Provenance</summary>
-        <dl className="facts compact">
-          <dt>Input hash</dt>
-          <dd>{series.provenance.input_sha256 ? <Hash value={series.provenance.input_sha256} /> : "none"}</dd>
-          <dt>Source batches</dt>
-          <dd>{series.provenance.input_batch_ids.map((b) => shortHash(b)).join(", ") || "none"}</dd>
-          <dt>Output hash</dt>
-          <dd>{primary.output_sha256 ? <Hash value={primary.output_sha256} /> : "none"}</dd>
-          <dt>Series seed</dt>
-          <dd>
-            <code>{series.provenance.series_seed}</code>
-          </dd>
-        </dl>
-      </details>
+      </div>
+      <EvidencePanel series={series} preview={preview} />
+      </div>
     </article>
+  );
+}
+
+// ---------------------------------------------------------------- evidence for one forecast
+/** Option A of the Evidence decision: provenance beside each forecast, computed with it. */
+function EvidencePanel({ series, preview }: { series: PreviewSeries; preview: Preview }) {
+  const { provenance } = series;
+  return (
+    <aside className="evidence" aria-label={`Evidence for ${series.product.sku}`}>
+      <h3>Evidence</h3>
+      <p className="muted small">Computed on request, not stored.</p>
+      <dl className="facts compact">
+        <dt>Read from</dt>
+        <dd>
+          {provenance.input_batch_ids.length ? (
+            <ul className="plain">
+              {provenance.input_batch_ids.map((b) => (
+                <li key={b}>
+                  <Link to={`/history/${b}`} title={b}>
+                    batch {shortHash(b)}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            "no batches"
+          )}
+        </dd>
+        <dt>Data as known at</dt>
+        <dd>{formatInstant(preview.as_of)}</dd>
+        <dt>Input hash</dt>
+        <dd>{provenance.input_sha256 ? <Hash value={provenance.input_sha256} /> : "none"}</dd>
+        <dt>Output hash</dt>
+        <dd>{series.primary.output_sha256 ? <Hash value={series.primary.output_sha256} /> : "none"}</dd>
+        <dt>Model</dt>
+        <dd>
+          {series.primary.model_id ? (
+            <>
+              <code>{series.primary.model_id}</code> v{series.primary.model_version}
+            </>
+          ) : (
+            "none ran"
+          )}
+        </dd>
+        <dt>Policy</dt>
+        <dd>
+          <code>{preview.policy.policy_id}</code> v{preview.policy.version}
+        </dd>
+        <dt>Seed</dt>
+        <dd>
+          <code>{provenance.series_seed}</code>
+        </dd>
+        <dt>Code</dt>
+        <dd>
+          <code>{shortHash(preview.run_metadata.code_version)}</code>
+        </dd>
+      </dl>
+      <p className="muted small">
+        The same request on the same data gives the same hashes. Each batch opens its source
+        file hash and raw rows.
+      </p>
+    </aside>
   );
 }

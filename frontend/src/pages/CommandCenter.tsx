@@ -35,7 +35,36 @@ export function CommandCenter() {
 
   return (
     <div className="stack">
-      <h1>Command Center</h1>
+      <div>
+        <h1>Overview</h1>
+        <p className="muted lede">
+          Memreda turns unreliable retail data into explainable probabilistic forecasts with
+          traceable evidence. Missing days stay unknown, every forecast carries its uncertainty,
+          and every number leads back to the source row it came from.
+        </p>
+      </div>
+      <ol className="flow" aria-label="How Memreda works">
+        <li>
+          <Link to="/import">Data</Link>
+          <span>Import CSV exports; every row is kept and checked</span>
+        </li>
+        <li>
+          <Link to="/quality">Quality</Link>
+          <span>Observed, true zero, or unknown, day by day</span>
+        </li>
+        <li>
+          <Link to="/oracle">ORACLE</Link>
+          <span>Forecast distributions, not single numbers</span>
+        </li>
+        <li>
+          <Link to="/evaluation">Evaluation</Link>
+          <span>Scored against later data, with its caveats</span>
+        </li>
+        <li>
+          <Link to="/history">Evidence</Link>
+          <span>Hashes and lineage behind every value</span>
+        </li>
+      </ol>
 
       <section className="card" aria-labelledby="ctx">
         <SectionTitle>

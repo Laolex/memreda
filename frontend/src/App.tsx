@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { BrowserRouter, Route, Routes } from "react-router-dom";
+import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 
 import { retryPolicy } from "./api/hooks";
 import { StoreSelectionProvider } from "./auth/store-selection";
@@ -7,6 +7,7 @@ import { useToken } from "./auth/session";
 import { Shell } from "./components/Shell";
 import { CatalogPage } from "./pages/Catalog";
 import { CommandCenter } from "./pages/CommandCenter";
+import { EvaluationPage } from "./pages/Evaluation";
 import { ForecastPage } from "./pages/Forecast";
 import { HistoryPage } from "./pages/History";
 import { ImportPage } from "./pages/Import";
@@ -35,7 +36,9 @@ function Authenticated() {
           <Route path="quality" element={<QualityPage />} />
           <Route path="history" element={<HistoryPage />} />
           <Route path="history/:batchId" element={<HistoryPage />} />
-          <Route path="forecast" element={<ForecastPage />} />
+          <Route path="oracle" element={<ForecastPage />} />
+          <Route path="forecast" element={<Navigate to="/oracle" replace />} />
+          <Route path="evaluation" element={<EvaluationPage />} />
           <Route path="*" element={<p className="page">Page not found.</p>} />
         </Route>
       </Routes>

@@ -304,3 +304,19 @@ describe("labelling", () => {
     });
   });
 });
+
+describe("the evidence panel beside each forecast", () => {
+  it("links every source batch to Evidence and says nothing is stored", async () => {
+    stubFetch(routes());
+    renderPage();
+    await computeFor(["SKU-A"]);
+    const panel = await screen.findByRole("complementary", { name: "Evidence for SKU-A" });
+    expect(within(panel).getByText("Computed on request, not stored.")).toBeInTheDocument();
+    expect(within(panel).getByRole("link", { name: /^batch / })).toHaveAttribute(
+      "href",
+      "/history/11111111-1111-1111-1111-111111111111",
+    );
+    expect(within(panel).getByText("cd".repeat(32))).toBeInTheDocument();
+    expect(within(panel).getByText("42")).toBeInTheDocument();
+  });
+});
