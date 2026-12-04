@@ -363,8 +363,9 @@ describe("sign-in and the demonstration label", () => {
     await userEvent.click(screen.getByRole("button", { name: "Sign in" }));
     expect(await screen.findByTestId("origin-banner")).toHaveTextContent("DEMONSTRATION DATA");
     expect(getToken()).toBe("Dev good.token");
-    const first = impl.mock.calls[0]?.[1] as RequestInit;
-    expect((first.headers as Record<string, string>).Authorization).toBe("Dev good.token");
+    // the page first asks whether demo access is on (it is not here), then checks the token
+    const check = impl.mock.calls.find(([input]) => typeof input === "string" && input.endsWith(`${V1}/me`))?.[1] as RequestInit;
+    expect((check.headers as Record<string, string>).Authorization).toBe("Dev good.token");
   });
 
   it("labels a live tenant as live, never as demonstration", async () => {

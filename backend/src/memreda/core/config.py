@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import Literal, Self
+from uuid import UUID
 
 from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -32,6 +33,13 @@ class Settings(BaseSettings):
     dev_auth_enabled: bool = False
     # HMAC key for development tokens. Required (>= 32 chars) when dev auth is on.
     dev_auth_secret: SecretStr | None = None
+    # Public demonstration (docs/deploy-demo.md): a password exchanges for a short-lived
+    # token pinned to one demonstration tenant. Off unless explicitly enabled.
+    demo_access_enabled: bool = False
+    demo_access_password: SecretStr | None = None
+    demo_access_secret: SecretStr | None = None
+    demo_tenant_id: UUID | None = None
+    demo_token_ttl_seconds: int = Field(default=8 * 3600, ge=300, le=24 * 3600)
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
 
     db_host: str = Field(default="127.0.0.1", min_length=1)
@@ -68,6 +76,23 @@ class Settings(BaseSettings):
             self.dev_auth_secret is None or len(self.dev_auth_secret.get_secret_value()) < 32
         ):
             raise ValueError("MEMREDA_DEV_AUTH_SECRET of at least 32 characters is required")
+        return self
+
+    @model_validator(mode="after")
+    def _demo_access_is_complete_and_alone(self) -> Self:
+        if not self.demo_access_enabled:
+            return self
+        if self.dev_auth_enabled:
+            raise ValueError("demo access and development auth cannot both be enabled")
+        password, secret = self.demo_access_password, self.demo_access_secret
+        if password is None or len(password.get_secret_value()) < 20:
+            raise ValueError("MEMREDA_DEMO_ACCESS_PASSWORD of at least 20 characters is required")
+        if secret is None or len(secret.get_secret_value()) < 32:
+            raise ValueError("MEMREDA_DEMO_ACCESS_SECRET of at least 32 characters is required")
+        if password.get_secret_value() == secret.get_secret_value():
+            raise ValueError("the demo password and the demo signing secret must differ")
+        if self.demo_tenant_id is None:
+            raise ValueError("MEMREDA_DEMO_TENANT_ID is required when demo access is enabled")
         return self
 
     @model_validator(mode="after")

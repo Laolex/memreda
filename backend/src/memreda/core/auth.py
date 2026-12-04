@@ -24,7 +24,7 @@ import hashlib
 import hmac
 import json
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Annotated, Protocol
 from uuid import UUID
 
@@ -84,6 +84,35 @@ def issue_dev_token(secret: str, claims: DevTokenClaims) -> str:
     return f"{body}.{signature}"
 
 
+def verify_signed_token(
+    secret: bytes, authorization: str | None, scheme: str, clock: Clock
+) -> DevTokenClaims:
+    """Check scheme, HMAC signature, claims and expiry of a signed token. Shared by the
+    development and the demo authenticators; raises ``AuthenticationRequired``."""
+    if not authorization:
+        raise AuthenticationRequired("unauthenticated", "Credentials are required.")
+    given_scheme, _, token = authorization.partition(" ")
+    if given_scheme != scheme or not token:
+        raise AuthenticationRequired("invalid_credentials", "Unsupported credentials.")
+    body, sep, signature = token.strip().partition(".")
+    if not sep:
+        raise AuthenticationRequired("invalid_credentials", "Malformed token.")
+    try:
+        given = _b64decode(signature)
+        raw_claims = _b64decode(body)
+    except (binascii.Error, ValueError):
+        raise AuthenticationRequired("invalid_credentials", "Malformed token.") from None
+    if not hmac.compare_digest(given, _sign(secret, body.encode("ascii"))):
+        raise AuthenticationRequired("invalid_credentials", "Invalid token signature.")
+    try:
+        claims = DevTokenClaims.model_validate_json(raw_claims)
+    except ValidationError:
+        raise AuthenticationRequired("invalid_credentials", "Invalid token claims.") from None
+    if datetime.fromtimestamp(claims.exp, UTC) <= clock.now():
+        raise AuthenticationRequired("expired_credentials", "Token has expired.")
+    return claims
+
+
 class DevTokenAuthenticator:
     def __init__(self, secret: str, clock: Clock, env: Environment) -> None:
         # Defence in depth: Settings already refuses this combination.
@@ -95,27 +124,7 @@ class DevTokenAuthenticator:
         self._clock = clock
 
     def authenticate(self, authorization: str | None) -> Actor:
-        if not authorization:
-            raise AuthenticationRequired("unauthenticated", "Credentials are required.")
-        scheme, _, token = authorization.partition(" ")
-        if scheme != DEV_SCHEME or not token:
-            raise AuthenticationRequired("invalid_credentials", "Unsupported credentials.")
-        body, sep, signature = token.strip().partition(".")
-        if not sep:
-            raise AuthenticationRequired("invalid_credentials", "Malformed token.")
-        try:
-            given = _b64decode(signature)
-            raw_claims = _b64decode(body)
-        except (binascii.Error, ValueError):
-            raise AuthenticationRequired("invalid_credentials", "Malformed token.") from None
-        if not hmac.compare_digest(given, _sign(self._secret, body.encode("ascii"))):
-            raise AuthenticationRequired("invalid_credentials", "Invalid token signature.")
-        try:
-            claims = DevTokenClaims.model_validate_json(raw_claims)
-        except ValidationError:
-            raise AuthenticationRequired("invalid_credentials", "Invalid token claims.") from None
-        if datetime.fromtimestamp(claims.exp, UTC) <= self._clock.now():
-            raise AuthenticationRequired("expired_credentials", "Token has expired.")
+        claims = verify_signed_token(self._secret, authorization, DEV_SCHEME, self._clock)
         try:
             return Actor(
                 subject=claims.sub,
@@ -146,3 +155,50 @@ def require_any_role(*roles: Role) -> Callable[[Actor], Actor]:
         return actor
 
     return dependency
+
+
+# ---------------------------------------------------------------- demo access (Kiroween)
+DEMO_SCHEME = "Demo"
+DEMO_ROLES = frozenset({Role.ANALYST, Role.VIEWER})  # never approver or admin
+DEMO_SUBJECT = "judge@demo.memreda"
+
+
+class DemoTokenAuthenticator:
+    """Tokens for the public demonstration (docs/deploy-demo.md). Separate secret and scheme
+    from development tokens; every token is pinned to ONE tenant, which the sign-in endpoint
+    only accepts when that tenant's ``data_origin`` is ``demonstration``. Human actor,
+    analyst or viewer only: a demo visitor can upload and forecast, never approve."""
+
+    def __init__(self, secret: str, tenant_id: UUID, clock: Clock) -> None:
+        if len(secret) < MIN_DEV_SECRET_LENGTH:
+            raise ValueError(f"demo secret must be at least {MIN_DEV_SECRET_LENGTH} chars")
+        self._secret = secret.encode()
+        self._tenant = tenant_id
+        self._clock = clock
+
+    def issue(self, ttl_seconds: int) -> tuple[str, datetime]:
+        expires = self._clock.now() + timedelta(seconds=ttl_seconds)
+        claims = DevTokenClaims(
+            sub=DEMO_SUBJECT,
+            tenant_id=self._tenant,
+            kind=ActorKind.HUMAN,
+            roles=(Role.ANALYST,),
+            exp=int(expires.timestamp()),
+        )
+        body = _b64encode(json.dumps(claims.model_dump(mode="json"), sort_keys=True).encode())
+        signature = _b64encode(_sign(self._secret, body.encode("ascii")))
+        return f"{DEMO_SCHEME} {body}.{signature}", expires
+
+    def authenticate(self, authorization: str | None) -> Actor:
+        claims = verify_signed_token(self._secret, authorization, DEMO_SCHEME, self._clock)
+        if claims.tenant_id != self._tenant or claims.kind is not ActorKind.HUMAN:
+            raise AuthenticationRequired("invalid_credentials", "Invalid token claims.")
+        if not claims.roles or not set(claims.roles) <= DEMO_ROLES:
+            raise AuthenticationRequired("invalid_credentials", "Invalid token claims.")
+        return Actor(
+            subject=claims.sub,
+            tenant_id=claims.tenant_id,
+            kind=claims.kind,
+            roles=frozenset(claims.roles),
+            auth_method="demo-token",
+        )

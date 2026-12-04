@@ -20,6 +20,7 @@ from memreda import health
 from memreda.application.backtests import BacktestService
 from memreda.application.catalog import CatalogService
 from memreda.application.decisions import DecideOnRecommendationHandler
+from memreda.application.demo_access import DemoAccessService
 from memreda.application.forecasting import ForecastingService
 from memreda.application.ingestion import IngestionService
 from memreda.application.unit_of_work import (
@@ -31,7 +32,12 @@ from memreda.application.unit_of_work import (
 )
 from memreda.application.workspace import WorkspaceService
 from memreda.catalog.persistence.repository import SqlCatalogRepository
-from memreda.core.auth import Authenticator, DevTokenAuthenticator, RejectAllAuthenticator
+from memreda.core.auth import (
+    Authenticator,
+    DemoTokenAuthenticator,
+    DevTokenAuthenticator,
+    RejectAllAuthenticator,
+)
 from memreda.core.clock import Clock, SystemClock
 from memreda.core.config import Settings
 from memreda.core.db import create_db_engine
@@ -45,7 +51,15 @@ from memreda.ingestion.persistence.object_store import FilesystemObjectStore
 from memreda.ingestion.persistence.repository import SqlIngestionRepository
 from memreda.ledger.persistence.repository import SqlLedgerRepository
 from memreda.recommendation.persistence.repository import SqlRecommendationRepository
-from memreda.web import backtests, catalog, decisions, forecasting, ingestion, workspace
+from memreda.web import (
+    backtests,
+    catalog,
+    decisions,
+    demo_access,
+    forecasting,
+    ingestion,
+    workspace,
+)
 
 
 def bind_decision_ports(conn: Connection, tenant_id: UUID) -> DecisionPorts:
@@ -135,6 +149,12 @@ def build_authenticator(settings: Settings, clock: Clock) -> Authenticator:
         return DevTokenAuthenticator(
             settings.dev_auth_secret.get_secret_value(), clock, settings.env
         )
+    if settings.demo_access_enabled:
+        assert settings.demo_access_secret is not None  # noqa: S101 - guaranteed by Settings
+        assert settings.demo_tenant_id is not None  # noqa: S101 - guaranteed by Settings
+        return DemoTokenAuthenticator(
+            settings.demo_access_secret.get_secret_value(), settings.demo_tenant_id, clock
+        )
     return RejectAllAuthenticator()
 
 
@@ -171,6 +191,17 @@ def create_app(
     app.state.engine = db_engine
     app.state.clock = clock
     app.state.authenticator = build_authenticator(settings, clock)
+    if isinstance(app.state.authenticator, DemoTokenAuthenticator):
+        assert settings.demo_access_password is not None  # noqa: S101 - guaranteed by Settings
+        assert settings.demo_tenant_id is not None  # noqa: S101 - guaranteed by Settings
+        app.state.demo_access = DemoAccessService(
+            forecasting_unit_of_work(settings, db_engine),
+            clock,
+            password=settings.demo_access_password.get_secret_value(),
+            tenant_id=settings.demo_tenant_id,
+            issue=app.state.authenticator.issue,
+            ttl_seconds=settings.demo_token_ttl_seconds,
+        )
     app.state.decide_on_recommendation = DecideOnRecommendationHandler(
         decision_unit_of_work(settings, db_engine), clock
     )
@@ -189,6 +220,7 @@ def create_app(
     )
     install_problem_handlers(app)
     app.include_router(health.router)
+    app.include_router(demo_access.router)
     app.include_router(decisions.router)
     app.include_router(catalog.router)
     app.include_router(ingestion.router)
