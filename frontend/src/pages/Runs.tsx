@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { useRun, useRuns, useStoredSeries, useVerifyRun } from "../api/hooks";
-import type { RunHeader, StoredSeriesSummary, VerifyResult } from "../api/types";
+import { useProducts, useRun, useRuns, useStoredSeries, useVerifyRun } from "../api/hooks";
+import type { Product, RunHeader, StoredSeriesSummary, VerifyResult } from "../api/types";
 import { useStoreSelection } from "../auth/store-selection";
 import {
   Badge,
@@ -104,6 +104,25 @@ function RunTable({ runs }: { runs: RunHeader[] }) {
 
 // ---------------------------------------------------------------- one run
 
+/** Product labels for ids in a run. Unknown ids (not in the first page) show the short id. */
+function useProductNames(): Map<string, Product> {
+  const products = useProducts("", 200);
+  return new Map((products.data ?? []).map((p) => [p.id, p]));
+}
+
+function ProductLabel({ id, names }: { id: string; names: Map<string, Product> }) {
+  const p = names.get(id);
+  return p ? (
+    <span title={id}>
+      <strong className="num">{p.sku}</strong> <span className="muted small">{p.name}</span>
+    </span>
+  ) : (
+    <span className="num" title={id}>
+      {shortHash(id)}
+    </span>
+  );
+}
+
 const RESULT_TEXT: Record<VerifyResult["result"], string> = {
   match: "Match: recomputed at the stored knowledge time, every hash agrees.",
   match_within_tolerance:
@@ -173,6 +192,7 @@ function VerifyPanel({ runId }: { runId: string }) {
 export function RunDetailPage() {
   const { runId } = useParams();
   const run = useRun(runId);
+  const names = useProductNames();
   const [selected, setSelected] = useState<string | null>(null);
   return (
     <div className="stack">
@@ -262,9 +282,9 @@ export function RunDetailPage() {
             <VerifyPanel runId={r.run_id} />
             <section className="card" aria-label="Series">
               <SectionTitle>Results per product</SectionTitle>
-              <SeriesTable series={r.series} selected={selected} onSelect={setSelected} />
+              <SeriesTable series={r.series} selected={selected} onSelect={setSelected} names={names} />
             </section>
-            {selected ? <SeriesDetail id={selected} /> : null}
+            {selected ? <SeriesDetail id={selected} names={names} /> : null}
           </>
         )}
       </QueryState>
@@ -276,10 +296,12 @@ function SeriesTable({
   series,
   selected,
   onSelect,
+  names,
 }: {
   series: StoredSeriesSummary[];
   selected: string | null;
   onSelect: (id: string) => void;
+  names: Map<string, Product>;
 }) {
   return (
     <TableWrap>
@@ -299,8 +321,8 @@ function SeriesTable({
         <tbody>
           {series.map((s) => (
             <tr key={s.forecast_id} className={selected === s.forecast_id ? "selected" : ""}>
-              <td className="num" title={s.product_id}>
-                {shortHash(s.product_id)}
+              <td>
+                <ProductLabel id={s.product_id} names={names} />
               </td>
               <td>{s.role}</td>
               <td>
@@ -335,7 +357,7 @@ function SeriesTable({
   );
 }
 
-function SeriesDetail({ id }: { id: string }) {
+function SeriesDetail({ id, names }: { id: string; names: Map<string, Product> }) {
   const series = useStoredSeries(id);
   if (series.isPending) return <Loading label="Loading series" />;
   if (series.isError) return <ErrorPanel error={series.error} onRetry={() => void series.refetch()} />;
@@ -363,7 +385,9 @@ function SeriesDetail({ id }: { id: string }) {
       <div className="grid-2">
         <dl className="facts compact">
           <dt>Product</dt>
-          <dd className="num">{s.product_id}</dd>
+          <dd>
+            <ProductLabel id={s.product_id} names={names} />
+          </dd>
           <dt>Base unit</dt>
           <dd>{s.base_unit}</dd>
           <dt>Input hash</dt>
