@@ -252,3 +252,7 @@ th { text-transform: uppercase; letter-spacing: 0.04em; font-size: 0.72rem; }
 .cov small { color: var(--muted); }
 .cov-under_covering { background: #fde8e6; color: #7d1a14; }
 .cov-over_covering { background: #fff4e0; color: #6b3a00; }
+/* The sidebar colour runs the full page height; the label never wraps. */
+.shell { background: linear-gradient(to right, var(--navy) 15rem, var(--bg) 15rem); }
+.origin-banner strong { white-space: nowrap; }
+@media (max-width: 900px) { .shell { background: var(--bg); } }
