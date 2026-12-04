@@ -1,48 +1,47 @@
 # Memreda
 
-Retail decision-intelligence for independent and mid-sized grocery/FMCG
-retailers. Advisory only: Memreda never places orders.
+Memreda turns unreliable retail sales data into explainable probabilistic demand forecasts,
+with every number traceable to the source row it came from. It is built for independent
+grocery and FMCG shops; the first target market is Nigeria. Memreda is advisory only: it
+never places orders.
 
-Project guidance lives in `.kiro/steering/`; feature specs in `.kiro/specs/`.
+**Live demo:** https://memreda.xyz (synthetic data only; judges sign in with the password
+given in the submission). Specs and project rules: `.kiro/specs/` and `.kiro/steering/`.
 
-## Status
+## What works today
 
-Implemented and tested:
+Everything below is implemented and covered by `make verify` (1,388 backend tests,
+116 frontend tests).
 
-- Application kernel: settings, health endpoints, problem+json errors,
-  development authentication, unit of work, row-level tenant isolation.
-- Transactional approval boundary: a human decision and its hash-chained
-  ledger entry commit together (ADR 0001).
-- Catalog: tenants, stores, products, unit conversions, aliases, suppliers
-  and supplier terms (ADR 0003).
-- CSV ingestion of daily sales, receipt lines and inventory snapshots, with
-  validation codes, quality profiles, coverage claims, retraction, and
-  as-of daily sales that separate observed, zero and missing (ADR 0004).
+- **Ingestion** of daily sales, receipt lines and stock counts from CSV. Source files are
+  kept byte for byte with their SHA-256. Every raw row is kept and every rejected row says
+  why. Each product-day is observed, a true zero (only inside a coverage claim) or unknown,
+  and unknown is never counted as zero. Re-importing a file creates nothing new. Committed
+  batches can be retracted without deleting anything (ADR 0004).
+- **ORACLE forecasts** as nine quantiles per product per day, from five models: naive,
+  seasonal naive, historical mean, `negbin` (negative binomial, shipped after its derivation
+  checks) and `tsb_empirical` (intermittent sellers). Products that cannot be forecast get
+  a reason code, never a zero (ADR 0006-0008).
+- **Stored forecast runs**: idempotent per client request id, immutable in the database
+  (no UPDATE or DELETE for the application role, and a trigger for every role), and
+  **verifiable**. `POST /api/v1/forecast-runs/{id}/verify` recomputes a run at its stored
+  knowledge time and returns `match`, `match_within_tolerance` or `mismatch` with the first
+  differing field.
+- **Evaluation**: rolling-origin comparisons on a tenant's own history, labelled evidence
+  class A (optimistic), class B replay when history arrived progressively, and a synthetic
+  benchmark over ten demand regimes (`docs/reports/oracle-benchmark-synthetic.md`).
+- **Approval boundary**: a human decision and its hash-chained ledger entry commit in one
+  transaction (ADR 0001).
+- **Web app** with five workspaces: Overview, Data (import, quality, catalog), ORACLE,
+  Evaluation and Evidence. Every quantity shows whether it is observed, derived or
+  estimated, and every forecast shows its uncertainty.
+- **Tenant isolation** with PostgreSQL Row-Level Security, least-privilege database roles,
+  and 14 import-boundary contracts.
 
-- Data Workspace web app (ADR 0005): Command Center, Catalog, Data Import,
-  Data Quality and History pages over the catalog and ingestion APIs, with a
-  labelled demonstration tenant. Development-token sign-in only.
-- ORACLE forecast preview, first slice (`.kiro/specs/oracle-forecasting/`, ADR 0006-0008):
-  `POST /api/v1/forecast-previews` computes baseline forecasts (seasonal naive, historical
-  mean, naive) as nine-quantile distributions for up to 20 products, with a class A
-  rolling-origin comparison labelled optimistic, and stores nothing. The Forecast page shows
-  history (missing days as gaps, stockout days left out), forecast bands, reasons for products
-  that cannot be forecast, and provenance hashes. The demo seed includes a 180-day synthetic
-  forecasting store. Every forecast carries `params_default_unvalidated`: no accuracy claim is
-  made, and none can be until there is identified data. Exposure (when a product was first
-  on sale) is taken from all committed history.
-- Backtests (API only, nothing stored): `POST /api/v1/backtests` scores the baseline policy
-  over up to 26 past origins, either class A (optimistic about knowledge time) or class B
-  (each origin replayed with the data recorded by then; refused when the history was loaded
-  at once). `POST /api/v1/backtests/exposure-policy-comparison` runs masking and keeping
-  pre-exposure zeros side by side. Reports include calibration verdicts and per-slice
-  metrics; they are evidence, not accuracy claims.
-
-Not implemented: stored forecasts and backtests, the probabilistic models (`negbin`,
-`tsb_empirical`), cumulative multi-day windows, prospective (class C) evaluation, a UI for
-backtests,
-simulation, optimization, recommendation generation, and catalog editing in the UI beyond
-stores, aliases and mapping profiles. Contracts:
+**Not built yet:** inventory simulation, order optimization, recommendation generation,
+live (class C) scoring of stored forecasts, and a production identity provider. The
+invariants for simulation and optimization are written in
+`.kiro/steering/mathematical-invariants.md`; their specs come next. API contracts:
 `docs/api-v1.md`, `docs/data-contracts.md`.
 
 Create a tenant before using the API:
