@@ -92,7 +92,6 @@ export function ForecastPage() {
       origin_date: origin,
       horizon_days: horizon,
       seed: 0,
-      policy: "slice_v0",
       history_days: historyDays,
       compare: { origins: compareOrigins, spacing_days: 7 },
     });

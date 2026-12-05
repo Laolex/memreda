@@ -37,7 +37,6 @@ from memreda.forecasting.api import (
     QUANTILE_GRID_ID,
     REASON_TEXT,
     RELATIVE_TOLERANCE,
-    SLICE_V0,
     DayForecast,
     PointRecord,
     ReasonCode,
@@ -69,7 +68,7 @@ class PreviewIn(_In):
     horizon_days: int = 14
     as_of: datetime | None = None
     seed: int = 0
-    policy: Literal["slice_v0"] = "slice_v0"
+    policy: str | None = None  # None: the policy the server runs
     compare: CompareIn = CompareIn()
     history_days: int = 120
 
@@ -264,7 +263,7 @@ def _window(window: WindowDistribution) -> WindowOut:
     )
 
 
-def _role(result: RoleResult, output_hash: str | None) -> RoleOut:
+def _role(result: RoleResult, output_hash: str | None, windows_off: str | None) -> RoleOut:
     reason = result.reason_code
     return RoleOut(
         role=result.role.value,
@@ -284,7 +283,7 @@ def _role(result: RoleResult, output_hash: str | None) -> RoleOut:
         windows=[] if result.result is None else [_window(w) for w in result.result.windows or ()],
         windows_unavailable_reason=None
         if result.result is None or result.result.windows is not None
-        else "no_joint_distribution",
+        else (windows_off or "no_joint_distribution"),
         output_sha256=output_hash,
     )
 
@@ -293,7 +292,7 @@ def _quantity(value: Decimal | None) -> str | None:
     return None if value is None else decimal_str(value)
 
 
-def _series(s: SeriesPreview) -> SeriesOut:
+def _series(s: SeriesPreview, windows_off: str | None) -> SeriesOut:
     primary = s.forecast.primary
     reason = primary.reason_code
     exposure = None
@@ -327,10 +326,10 @@ def _series(s: SeriesPreview) -> SeriesOut:
             )
             for h in s.history
         ],
-        primary=_role(primary, s.primary_output_sha256),
+        primary=_role(primary, s.primary_output_sha256, windows_off),
         baseline=None
         if s.forecast.baseline is None
-        else _role(s.forecast.baseline, s.baseline_output_sha256),
+        else _role(s.forecast.baseline, s.baseline_output_sha256, windows_off),
         provenance=ProvenanceOut(
             input_sha256=s.input_sha256,
             input_format="fcast-input-v1",
@@ -352,7 +351,7 @@ class ForecastRunIn(_In):
     horizon_days: int = 14
     as_of: datetime | None = None
     seed: int = 0
-    policy_id: str = SLICE_V0.policy_id
+    policy_id: str | None = None  # None: the policy the server runs
 
 
 class ForecastRunSeriesOut(BaseModel):
@@ -448,7 +447,7 @@ def _preview(view: PreviewView) -> PreviewOut:
         counts=CountsOut(
             requested=len(view.series), produced=produced, not_produced=len(view.series) - produced
         ),
-        series=[_series(s) for s in view.series],
+        series=[_series(s, view.windows_unavailable_reason) for s in view.series],
         compare=CompareOut(origins=view.compare_origins, spacing_days=view.compare_spacing_days),
         comparison=None if view.comparison is None else view.comparison.as_dict(),
         comparison_sha256=view.comparison_sha256,
@@ -478,6 +477,7 @@ def create_forecast_preview(body: PreviewIn, actor: CurrentActor, request: Reque
             compare_origins=body.compare.origins,
             compare_spacing_days=body.compare.spacing_days,
             history_days=body.history_days,
+            policy_id=body.policy,
         ),
     )
     return _preview(view)

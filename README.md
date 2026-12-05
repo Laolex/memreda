@@ -47,7 +47,9 @@ Everything below is implemented and covered by `make verify` (1,388 backend test
 - **ORACLE forecasts** as nine quantiles per product per day, from five models: naive,
   seasonal naive, historical mean, `negbin` (negative binomial, shipped after its derivation
   checks) and `tsb_empirical` (intermittent sellers). Products that cannot be forecast get
-  a reason code, never a zero (ADR 0006-0008).
+  a reason code, never a zero (ADR 0006-0008). The selection rule (`rule_v1`): `negbin` for
+  smooth products in a discrete unit, else `historical_mean`; every candidate and why it was or
+  was not used is stored with the forecast.
 - **Stored forecast runs**: idempotent per client request id, immutable in the database
   (no UPDATE or DELETE for the application role, and a trigger for every role), and
   **verifiable**. `POST /api/v1/forecast-runs/{id}/verify` recomputes a run at its stored

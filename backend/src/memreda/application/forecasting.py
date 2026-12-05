@@ -56,6 +56,7 @@ from memreda.forecasting.api import (
     DayInput,
     ForecastConfig,
     ForecastModel,
+    InvalidConfigDocument,
     ModelConfig,
     Outcome,
     PointRecord,
@@ -71,11 +72,13 @@ from memreda.forecasting.api import (
     SeriesProfile,
     SeriesRecord,
     TrainingSeries,
+    UnknownPolicy,
     WindowRecord,
     all_history_exposure,
     build_series,
     compare_runs,
     config_document,
+    config_from_canonical,
     config_sha256,
     content_sha256,
     default_registry,
@@ -117,6 +120,7 @@ class PreviewRequest:
     compare_origins: int = 4
     compare_spacing_days: int = 7
     history_days: int = DEFAULT_HISTORY_DAYS
+    policy_id: str | None = None  # None: the policy this service runs
 
 
 @dataclass(frozen=True, slots=True)
@@ -157,6 +161,7 @@ class PreviewView:
     policy: Policy
     forecast_config: ForecastConfig
     model_config: ModelConfig
+    windows_unavailable_reason: str | None  # set when this configuration computes no windows
     config_sha256: str
     content_sha256: str
     run_metadata: RunMetadata
@@ -207,7 +212,7 @@ class RunRequest:
     horizon_days: int = 14
     as_of: datetime | None = None
     seed: int = 0
-    policy_id: str = SLICE_V0.policy_id
+    policy_id: str | None = None  # None: the policy this service runs
 
 
 @dataclass(frozen=True, slots=True)
@@ -290,8 +295,10 @@ class ForecastingService:
         model_config: ModelConfig | None = None,
         registry: Mapping[str, ForecastModel] | None = None,
         new_id: Callable[[], UUID] = uuid4,
+        windows_off_reason: str = "disabled_by_config",
     ) -> None:
         self._new_id = new_id
+        self._windows_off_reason = windows_off_reason
         self._uow = uow
         self._clock = clock
         self._meta = run_metadata
@@ -300,11 +307,21 @@ class ForecastingService:
         self._mcfg = model_config or ModelConfig()
         self._registry = registry or default_registry()
 
+    @property
+    def policy_id(self) -> str:
+        return self._policy.policy_id
+
     # ------------------------------------------------------------------ preview
     def preview(self, actor: Actor, request: PreviewRequest) -> PreviewView:
         require_roles(actor, READ_ROLES)
         _validate(request)
+        self._check_policy(request.policy_id)
         return self._compute(actor, request)
+
+    def _check_policy(self, policy_id: str | None) -> str:
+        if policy_id is not None and policy_id != self._policy.policy_id:
+            raise Invalid("unknown_policy", f"this service runs policy {self._policy.policy_id}")
+        return self._policy.policy_id
 
     def create_run(self, actor: Actor, request: RunRequest) -> RunOutcome:
         """Compute with the preview pipeline and store the run in one transaction.
@@ -325,8 +342,8 @@ class ForecastingService:
             compare_origins=0,
         )
         _validate(pipeline)
-        if request.policy_id != self._policy.policy_id:
-            raise Invalid("unknown_policy", f"this service runs policy {self._policy.policy_id}")
+        policy_id = self._check_policy(request.policy_id)
+        request = replace(request, policy_id=policy_id)
         fingerprint = request_sha256(
             tenant_id=actor.tenant_id,
             store_id=request.store_id,
@@ -335,7 +352,7 @@ class ForecastingService:
             horizon_days=request.horizon_days,
             as_of=request.as_of,
             seed=request.seed,
-            policy_id=request.policy_id,
+            policy_id=policy_id,
         )
         with self._uow.transaction(actor.tenant_id) as tx:
             existing = tx.forecast_runs.find_run_by_client_request(request.client_request_id)
@@ -423,12 +440,7 @@ class ForecastingService:
             stored = tx.forecast_runs.get_run(run_id)
         if stored is None:
             raise NotFound("forecast_run")
-        if stored.policy_id != self._policy.policy_id:
-            raise Invalid(
-                "policy_unavailable",
-                f"this run used policy {stored.policy_id}; this service runs "
-                f"{self._policy.policy_id} and cannot replay it",
-            )
+        replayer = self._replayer(stored)
         products = tuple(s.product_id for s in stored.series if s.role == "primary")
         pipeline = PreviewRequest(
             store_id=stored.store_id,
@@ -449,8 +461,8 @@ class ForecastingService:
             seed=stored.seed,
             policy_id=stored.policy_id,
         )
-        recomputed = self._run_record(
-            self._compute(actor, pipeline), request, stored.request_sha256, actor
+        recomputed = replayer._run_record(
+            replayer._compute(actor, pipeline), request, stored.request_sha256, actor
         )
         return VerifyOutcome(
             run_id=stored.id,
@@ -459,10 +471,47 @@ class ForecastingService:
             as_of=stored.as_of,
         )
 
+    def _replayer(self, stored: RunRecord) -> ForecastingService:
+        """A service configured exactly as when ``stored`` was computed: its policy, forecast
+        and model configuration come from the run's own config document, not from this
+        server's current settings, so runs of an earlier policy stay verifiable."""
+        try:
+            policy = Policy.from_canonical(stored.config["policy"])
+            fcfg = config_from_canonical(ForecastConfig, stored.config["forecast"])
+            mcfg = config_from_canonical(ModelConfig, stored.config["model"])
+        except (KeyError, TypeError, UnknownPolicy, InvalidConfigDocument):
+            raise Invalid(
+                "policy_unavailable",
+                f"this server cannot rebuild the policy or configuration of run {stored.id}",
+            ) from None
+        missing = sorted(
+            m
+            for m in (*policy.primary_candidates, *policy.baseline_candidates, *policy.comparators)
+            if m not in self._registry
+        )
+        if missing:
+            raise Invalid("policy_unavailable", f"models not available here: {missing}")
+        reasons = {
+            r
+            for r in (s.windows_unavailable_reason for s in stored.series)
+            if r is not None and r != "no_joint_distribution"
+        }
+        return type(self)(
+            self._uow,
+            self._clock,
+            self._meta,
+            policy=policy,
+            forecast_config=fcfg,
+            model_config=mcfg,
+            registry=self._registry,
+            new_id=self._new_id,
+            windows_off_reason=next(iter(reasons), self._windows_off_reason),
+        )
+
     def _run_record(
         self, view: PreviewView, request: RunRequest, fingerprint: str, actor: Actor
     ) -> RunRecord:
-        windows_off = None if self._mcfg.windows else "disabled_by_config"
+        windows_off = None if self._mcfg.windows else self._windows_off_reason
         series: list[SeriesRecord] = []
         for preview in view.series:
             primary = preview.forecast.primary
@@ -629,6 +678,7 @@ class ForecastingService:
             policy=self._policy,
             forecast_config=fcfg,
             model_config=self._mcfg,
+            windows_unavailable_reason=None if self._mcfg.windows else self._windows_off_reason,
             config_sha256=config_hash,
             content_sha256=content_hash,
             run_metadata=self._meta,

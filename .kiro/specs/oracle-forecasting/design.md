@@ -430,7 +430,7 @@ Structural reason codes: `unit_not_supported`, `too_few_usable_days`,
 `unexpected_error`.
 
 Policies. `rule_v1` (production target; **revised and approved at the task 17
-checkpoint**, ADR 0007 addendum "task 17"; not active until task 20a):
+checkpoint**, ADR 0007 addendum "task 17"; **active since task 20a**):
 
 ```
 primary:
@@ -450,6 +450,13 @@ comparators (scored beside the primary in class A comparisons, never selected):
   shows which alternatives were eligible, not only the one selected.
 - Previews compute daily forecasts only and report `windows_unavailable_reason:
   deferred_performance` until task 24 sets limits; the product limit stays 20.
+  *Task 20a:* stored runs use the same configuration (no windows, same reason). Otherwise the
+  model config, and with it `config_sha256` and every output hash, would differ between a
+  preview and the run of the same request, breaking I-F22. Windows return for both together.
+- *Task 20a:* the rule's condition is part of the policy document (`conditions:
+  [["negbin", "discrete_smooth"]]`), present only for policies that have conditions, so the
+  `slice_v0` document and every config hash stored under it are unchanged. Verify rebuilds the
+  policy and configuration from the stored document (design 7.4).
 - `params_default_unvalidated` stays on every forecast: the benchmark is synthetic and partly
   favourable to `negbin` by construction.
 

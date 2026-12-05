@@ -452,8 +452,12 @@ def seed_demo_run(
     if window is None or not products:
         return None
     origin = window[1]
+    policy_id = forecasting.policy_id
+    # The policy is part of the key: after a policy change the same data is a new request,
+    # not a reuse of an old key with a different body (which would be a 409).
     request_id = uuid5(
-        tenant_id, f"demo-run:{store.id}:{origin.isoformat()}:{DEMO_RUN_HORIZON_DAYS}"
+        tenant_id,
+        f"demo-run:{store.id}:{origin.isoformat()}:{DEMO_RUN_HORIZON_DAYS}:{policy_id}",
     )
     return forecasting.create_run(
         seeder,

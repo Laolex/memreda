@@ -1515,11 +1515,8 @@ export interface components {
              * @default 0
              */
             seed: number;
-            /**
-             * Policy Id
-             * @default slice_v0
-             */
-            policy_id: string;
+            /** Policy Id */
+            policy_id?: string | null;
         };
         /** ForecastRunOut */
         ForecastRunOut: {
@@ -1789,12 +1786,8 @@ export interface components {
              * @default 0
              */
             seed: number;
-            /**
-             * Policy
-             * @default slice_v0
-             * @constant
-             */
-            policy: "slice_v0";
+            /** Policy */
+            policy?: string | null;
             /**
              * @default {
              *       "origins": 4,

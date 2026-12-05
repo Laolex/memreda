@@ -6,7 +6,8 @@ depends on it. Decimals are written as exact text, never as JSON numbers.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, fields
 from decimal import Decimal
 from enum import StrEnum
 from fractions import Fraction
@@ -188,3 +189,55 @@ class ModelConfig:
             "tsb_few_events": self.tsb_few_events,
             "windows": self.windows,
         }
+
+
+class InvalidConfigDocument(ValueError):
+    """A stored configuration document that does not describe this code's configuration."""
+
+
+def _parse(value: Any, default: Any) -> Any:
+    """One canonical value, read back by the type of the field's default (exact, no float)."""
+    if isinstance(default, bool):
+        if not isinstance(value, bool):
+            raise TypeError("bool")
+        return value
+    if isinstance(default, StrEnum):
+        return type(default)(value)
+    if isinstance(default, int):
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise TypeError("int")
+        return value
+    if isinstance(default, Fraction):
+        num, _, den = str(value).partition("/")
+        return Fraction(int(num), int(den))
+    if isinstance(default, Decimal):
+        if not isinstance(value, str):
+            raise TypeError("decimal text")
+        return Decimal(value)
+    if isinstance(default, str):
+        if not isinstance(value, str):
+            raise TypeError("str")
+        return value
+    raise TypeError(type(default).__name__)
+
+
+def config_from_canonical[C: (ForecastConfig, ModelConfig)](
+    cls: type[C], doc: Mapping[str, Any]
+) -> C:
+    """The configuration a stored run used, from its canonical document (for replay).
+
+    Every field must be present and nothing else; the result must reproduce the document
+    exactly, or the run could not be replayed with the configuration it was computed with.
+    """
+    template = cls()
+    names = [f.name for f in fields(cls)]
+    if set(doc) != set(names):
+        missing, extra = sorted(set(names) - set(doc)), sorted(set(doc) - set(names))
+        raise InvalidConfigDocument(f"{cls.__name__}: missing {missing}, unknown {extra}")
+    try:
+        built = cls(**{n: _parse(doc[n], getattr(template, n)) for n in names})
+    except (TypeError, ValueError, ArithmeticError, ZeroDivisionError) as exc:
+        raise InvalidConfigDocument(f"{cls.__name__}: {type(exc).__name__}") from None
+    if built.canonical() != dict(doc):
+        raise InvalidConfigDocument(f"{cls.__name__}: the document does not round-trip exactly")
+    return built

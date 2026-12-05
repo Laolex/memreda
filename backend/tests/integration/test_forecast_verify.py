@@ -10,7 +10,7 @@ from dataclasses import replace
 from datetime import timedelta
 from decimal import Decimal
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy import Engine, text
@@ -169,13 +169,67 @@ def test_verify_needs_the_analyst_or_admin_role_and_an_existing_run(
         svc.verify_run(analyst(shop["tenant"]), uuid4())
 
 
-def test_a_run_of_another_policy_is_refused_not_replayed_with_this_one(
+def rule_v1_service(db_settings: Settings, engine: Engine, clock: FixedClock) -> ForecastingService:
+    """Configured as the application wires it since task 20a."""
+    from memreda.forecasting.api import RULE_V1, ModelConfig
+
+    return service(
+        db_settings,
+        engine,
+        clock,
+        policy=RULE_V1,
+        model_config=ModelConfig(windows=False),
+        windows_off_reason="deferred_performance",
+    )
+
+
+@pytest.mark.invariant("I-F22")
+def test_a_rule_v1_run_equals_its_preview_and_replays_as_a_match(
     db_settings: Settings, app_engine: Engine, clock: FixedClock, shop: dict[str, Any]
 ) -> None:
-    from tests.fixtures.synthetic.forecast_records import TEST_TSB_FIRST
+    svc = rule_v1_service(db_settings, app_engine, clock)
+    who = analyst(shop["tenant"])
+    run = svc.create_run(who, request(shop)).run
+    assert (run.policy_id, run.config["policy"]["policy_id"]) == ("rule_v1", "rule_v1")
+    assert run.config["model"]["windows"] is False
+    produced = [s for s in run.series if s.outcome == "produced"]
+    assert produced
+    assert all(s.windows == () for s in produced)
+    assert {s.windows_unavailable_reason for s in produced} == {"deferred_performance"}
+    from memreda.application.forecasting import PreviewRequest
 
-    stored = a_run(db_settings, app_engine, clock, shop)
-    svc = service(db_settings, app_engine, clock, policy=TEST_TSB_FIRST)
+    preview = svc.preview(who, PreviewRequest(
+        store_id=UUID(shop["store"]), product_ids=tuple(shop["products"]),
+        origin_date=run.origin_date, horizon_days=run.horizon_days, as_of=run.as_of,
+        compare_origins=0))  # fmt: skip
+    assert preview.windows_unavailable_reason == "deferred_performance"
+    assert preview.content_sha256 == run.content_sha256
+    assert svc.verify_run(who, run.id).verdict.result is ReplayResult.MATCH
+
+
+def test_a_run_of_an_earlier_policy_replays_with_its_own_policy_and_configuration(
+    db_settings: Settings, app_engine: Engine, clock: FixedClock, shop: dict[str, Any]
+) -> None:
+    """A slice_v0 run stored before the switch stays verifiable on a rule_v1 server: replay
+    rebuilds the policy and configuration from the run's config document."""
+    old = a_run(db_settings, app_engine, clock, shop)  # slice_v0, windows on
+    assert old.policy_id == "slice_v0"
+    verdict = (
+        rule_v1_service(db_settings, app_engine, clock)
+        .verify_run(analyst(shop["tenant"]), old.id)
+        .verdict
+    )
+    assert verdict.result is ReplayResult.MATCH
+
+
+def test_a_run_whose_models_this_server_lacks_is_refused_not_replayed_differently(
+    db_settings: Settings, app_engine: Engine, clock: FixedClock, shop: dict[str, Any]
+) -> None:
+    from memreda.forecasting.api import default_registry
+
+    stored = a_run(db_settings, app_engine, clock, shop)  # slice_v0 uses seasonal_naive
+    reduced = {k: v for k, v in default_registry().items() if k != "seasonal_naive"}
+    svc = service(db_settings, app_engine, clock, registry=reduced)
     with pytest.raises(Invalid) as caught:
         svc.verify_run(analyst(shop["tenant"]), stored.id)
     assert caught.value.code == "policy_unavailable"
@@ -294,3 +348,21 @@ def test_runs_of_another_tenant_are_invisible(
     other.post(f"/api/v1/forecast-runs/{run['run_id']}/verify", expect=404)
     milk = {"store_id": shop["store"], "product_id": str(shop["products"][0])}
     other.get("/api/v1/forecasts/latest", params=milk, expect=404)
+
+
+def test_http_previews_and_runs_use_rule_v1_and_refuse_another_policy(
+    api: Api, shop: dict[str, Any]
+) -> None:
+    body = {"store_id": shop["store"], "product_ids": [str(p) for p in shop["products"]],
+            "origin_date": "2026-03-01", "horizon_days": 7, "compare": {"origins": 0}}  # fmt: skip
+    preview = api.post("/api/v1/forecast-previews", body, expect=200)
+    assert preview["policy"]["policy_id"] == "rule_v1"
+    produced = [s for s in preview["series"] if s["outcome"] == "produced"]
+    assert produced
+    for s in produced:
+        assert s["primary"]["windows"] == []
+        assert s["primary"]["windows_unavailable_reason"] == "deferred_performance"
+    refused = api.post("/api/v1/forecast-previews", body | {"policy": "slice_v0"}, expect=422)
+    assert refused["code"] == "unknown_policy"
+    run = http_run(api, shop, uuid4())
+    assert run["policy_id"] == "rule_v1"

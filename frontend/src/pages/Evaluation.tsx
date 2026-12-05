@@ -161,8 +161,11 @@ export function EvaluationPage() {
             <code>make report-benchmark</code>; full report in{" "}
             <code>docs/reports/oracle-benchmark-synthetic.md</code>. Several regimes come from the
             family <code>negbin</code> assumes, so its advantage there is partly by construction.
-            Production policy: <code>{meta.policyInProduction}</code>. A revised selection rule was
-            approved by a person after this benchmark and is not active yet.
+            The report was generated under <code>{meta.policyInProduction.split(" ")[0]}</code>.
+            From these results a person revised the selection rule: <code>rule_v1</code> uses{" "}
+            <code>negbin</code> for smooth products in a discrete unit and{" "}
+            <code>historical_mean</code> otherwise. That rule is active now; the benchmark itself
+            is unchanged.
           </p>
         </details>
       </section>

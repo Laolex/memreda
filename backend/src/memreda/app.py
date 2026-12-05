@@ -45,6 +45,7 @@ from memreda.core.problems import install_problem_handlers
 from memreda.core.runmeta import collect_run_metadata
 from memreda.core.tenants import SqlTenantRepository
 from memreda.core.unit_of_work import SqlUnitOfWork
+from memreda.forecasting.api import RULE_V1, ModelConfig
 from memreda.forecasting.persistence.repository import SqlForecastRunRepository
 from memreda.ingestion.api import Limits, ObjectStore
 from memreda.ingestion.persistence.object_store import FilesystemObjectStore
@@ -211,10 +212,20 @@ def create_app(
     app.state.workspace = WorkspaceService(
         workspace_unit_of_work(settings, db_engine), clock, ingestion_limits(settings)
     )
+    # rule_v1 (approved at the task 17 checkpoint, active since task 20a). Previews and stored
+    # runs share one configuration so a run equals its preview (I-F22); neither computes
+    # cumulative windows until task 24 has measured their cost.
     app.state.forecasting = ForecastingService(
-        forecasting_unit_of_work(settings, db_engine), clock, collect_run_metadata(os.environ)
+        forecasting_unit_of_work(settings, db_engine),
+        clock,
+        collect_run_metadata(os.environ),
+        policy=RULE_V1,
+        model_config=ModelConfig(windows=False),
+        windows_off_reason="deferred_performance",
     )
-    app.state.backtests = BacktestService(forecasting_unit_of_work(settings, db_engine), clock)
+    app.state.backtests = BacktestService(
+        forecasting_unit_of_work(settings, db_engine), clock, policy=RULE_V1
+    )
     app.state.ingestion = IngestionService(
         ingestion_unit_of_work(settings, db_engine, objects), clock, ingestion_limits(settings)
     )

@@ -15,8 +15,10 @@ from memreda.forecasting.domain.config import (
     QUANTILE_GRID_ID,
     QUANTILE_LEVELS,
     ForecastConfig,
+    InvalidConfigDocument,
     ModelConfig,
     PreExposurePolicy,
+    config_from_canonical,
 )
 from memreda.forecasting.domain.distributions import Empirical
 from memreda.forecasting.domain.eligibility import matrix
@@ -59,6 +61,7 @@ from memreda.forecasting.domain.models.base import (
 )
 from memreda.forecasting.domain.models.registry import default_registry
 from memreda.forecasting.domain.policy import (
+    RULE_V1,
     SLICE_V0,
     AttemptStatus,
     ChainEntry,
@@ -66,6 +69,7 @@ from memreda.forecasting.domain.policy import (
     Role,
     RoleResult,
     SeriesForecast,
+    UnknownPolicy,
     generate_for_series,
     reject_series,
     run_model,
@@ -128,6 +132,7 @@ __all__ = [
     "REASON_TEXT",
     "RELATIVE_TOLERANCE",
     "REQUEST_FORMAT",
+    "RULE_V1",
     "RUN_FORMAT",
     "SLICE_V0",
     "AttemptStatus",
@@ -150,6 +155,7 @@ __all__ = [
     "GammaPoissonNB",
     "GateResult",
     "InputStatus",
+    "InvalidConfigDocument",
     "InvalidRecord",
     "ModelConfig",
     "ModelFailure",
@@ -174,6 +180,7 @@ __all__ = [
     "SeriesView",
     "Severity",
     "TrainingSeries",
+    "UnknownPolicy",
     "WindowDistribution",
     "WindowRecord",
     "ZeroInflatedEmpirical",
@@ -181,6 +188,7 @@ __all__ = [
     "build_series",
     "compare_runs",
     "config_document",
+    "config_from_canonical",
     "config_sha256",
     "content_sha256",
     "default_registry",

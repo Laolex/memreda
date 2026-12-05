@@ -147,7 +147,9 @@ def test_a_healthy_product_is_forecast_with_a_baseline_and_full_provenance(
     [series] = body["series"]
     assert series["outcome"] == "produced"
     primary, baseline = series["primary"], series["baseline"]
-    assert (primary["model_id"], primary["requested_model"]) == ("seasonal_naive", "seasonal_naive")
+    # rule_v1 (active since task 20a): a smooth product in a discrete unit is negbin's
+    assert body["policy"]["policy_id"] == "rule_v1"
+    assert (primary["model_id"], primary["requested_model"]) == ("negbin", "negbin")
     assert baseline["model_id"] == "historical_mean"
     assert len(primary["forecast"]) == 14
     first = primary["forecast"][0]
@@ -168,7 +170,9 @@ def test_a_healthy_product_is_forecast_with_a_baseline_and_full_provenance(
     assert first["median_base_qty"] == first["quantiles"]["0.50"]
     codes = {f["code"] for f in primary["flags"]}
     assert "params_default_unvalidated" in codes
-    assert primary["windows_unavailable_reason"] == "no_joint_distribution"
+    # negbin defines windows, but previews and runs compute none until task 24 (design 4.3)
+    assert primary["windows"] == []
+    assert primary["windows_unavailable_reason"] == "deferred_performance"
     prov = series["provenance"]
     assert len(prov["input_sha256"]) == 64
     assert prov["input_format"] == "fcast-input-v1"
@@ -610,7 +614,8 @@ def test_product_list_rules(api: Api, shop: dict[str, str]) -> None:
 def test_unknown_fields_and_policies_are_rejected(api: Api, shop: dict[str, str]) -> None:
     milk = new_product(api, "MILK")
     preview(api, shop, [milk], expect=422, surprise=True)
-    preview(api, shop, [milk], expect=422, policy="rule_v1")
+    refused = preview(api, shop, [milk], expect=422, policy="slice_v0")  # not the active one
+    assert refused["code"] == "unknown_policy"
 
 
 @pytest.mark.invariant("I-F16")

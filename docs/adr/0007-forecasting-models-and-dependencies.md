@@ -132,7 +132,9 @@ evaluation spec". No real data exists, so no model has evidence.
     series falls back to `historical_mean`, recorded.
   - Previews compute no windows until task 24 (`deferred_performance`); the limit stays 20.
 - **Timing:** recorded now, activated after persistence (tasks 18 to 20) as task 20a.
-  `slice_v0` remains the production policy until then.
+  `slice_v0` remains the production policy until then. *Activated 2026-12-05 (task 20a).*
+  Stored runs, like previews, compute no windows until task 24, so that a run equals its
+  preview (I-F22). Runs stored under `slice_v0` replay with their own stored policy.
 - **Requirement on persistence:** it must not be designed around `slice_v0`. Stored runs keep
   policy identity, version and definition, every candidate's status and reasons, the
   distinction between insufficient evidence, ineligibility and fit failure, model config and

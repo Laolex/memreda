@@ -726,7 +726,7 @@ Updated as tasks complete. Findings that changed the specification are listed un
     for a new run and 200 for a stored one. `GET /forecast-series/{id}/explorer` and the
     scores routes stay with tasks 23 and 22.
 
-- [ ] 20a. Activate `rule_v1` (approved at the task 17 checkpoint)
+- [x] 20a. Activate `rule_v1` (approved at the task 17 checkpoint)
   - Implement the revised policy of design 4.3 (series-class condition, `not_applicable` and
     `not_tried` chain entries, baseline rule, comparators), switch previews, runs and backtests
     to it, and compute no windows in previews (`deferred_performance`).
@@ -735,6 +735,16 @@ Updated as tasks complete. Findings that changed the specification are listed un
     the baseline is never the primary; previews carry no windows and say why; stored runs
     replay with policy `rule_v1`.
   - _Requirements: R8_ · Depends on: 17, 20
+  - *Done (2026-12-05).* `RULE_V1` with the named condition `discrete_smooth` on `negbin`; a
+    false condition is `not_applicable` (`rule:class_not_smooth`, `rule:unit_not_discrete`) and
+    the model is not asked; the requested model is the first one the rule asks, so a
+    non-smooth product is not flagged `fallback_used`. The application, previews, runs and
+    backtests run `rule_v1`. Stored runs also compute no windows (`deferred_performance`): the
+    windows switch is part of the model config, so windows in runs only would break I-F22.
+    Verify rebuilds policy and configuration from the stored config document, so `slice_v0`
+    runs stay verifiable. Tests: `tests/unit/test_forecast_rule_v1.py` (24),
+    `tests/integration/test_forecast_verify.py` (rule_v1 run equals its preview and replays;
+    slice_v0 run replays on a rule_v1 server; missing model refused; HTTP).
 
 ## Milestone 5: evaluation persistence, scoring, calibration (delivery 10)
 

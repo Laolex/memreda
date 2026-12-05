@@ -70,9 +70,14 @@ OpenAPI schema (`frontend/src/api/schema.d.ts` is generated from it).
 
 | Method and path | Body | Success | Errors |
 |---|---|---|---|
-| `POST /forecast-previews` | `{store_id, product_ids (1..20, distinct), origin_date, horizon_days? (1..28, default 14), as_of?, seed? (0..2^63-1), policy? ("slice_v0"), compare?: {origins (0..8, default 4), spacing_days (1..28, default 7)}, history_days? (1..366, default 120)}` | 200 preview | 404 `store_not_found` / `product_not_found`; 422 `invalid_horizon`, `invalid_product_list`, `duplicate_product`, `invalid_comparison`, `preview_comparison_too_large` (products x origins > 80), `preview_range_too_long`, `invalid_seed`, `invalid_history_days`, `origin_not_completed` (origin must be before the store-local current date), `as_of_in_future`, `invalid_as_of`; 409 retryable `transaction_conflict` |
+| `POST /forecast-previews` | `{store_id, product_ids (1..20, distinct), origin_date, horizon_days? (1..28, default 14), as_of?, seed? (0..2^63-1), policy? (omit for the active policy, `rule_v1`; any other value is 422 `unknown_policy`), compare?: {origins (0..8, default 4), spacing_days (1..28, default 7)}, history_days? (1..366, default 120)}` | 200 preview | 404 `store_not_found` / `product_not_found`; 422 `invalid_horizon`, `invalid_product_list`, `duplicate_product`, `invalid_comparison`, `preview_comparison_too_large` (products x origins > 80), `preview_range_too_long`, `invalid_seed`, `invalid_history_days`, `origin_not_completed` (origin must be before the store-local current date), `as_of_in_future`, `invalid_as_of`, `unknown_policy`; 409 retryable `transaction_conflict` |
 
-Reads need any role (a preview writes nothing). Response:
+Reads need any role (a preview writes nothing). The active policy is `rule_v1`
+(task 20a): `negbin` for smooth products in a discrete unit, else `historical_mean`; the
+baseline is `historical_mean`, or `naive` when the primary is `historical_mean`; candidates the
+rule does not ask are `not_applicable` with a `rule:` reason. Previews and stored runs compute
+no cumulative windows until task 24 (`windows_unavailable_reason: "deferred_performance"`), so a
+stored run keeps the preview's `content_sha256`. Response:
 
 - `persisted: false`, `value_kind: "estimated"`, `data_origin` (`live` | `demonstration`),
   `status` (`completed` | `completed_with_failures`), `as_of` (the knowledge time used),
@@ -110,13 +115,14 @@ Reads need any role (a preview writes nothing). Response:
 | `POST /forecast-runs/{id}/verify` | analyst, admin | 200 verdict; writes nothing | 403 `insufficient_role`; 404 `forecast_run_not_found`; 422 `policy_unavailable` (the run used a policy this server does not run) |
 
 `body` of `POST /forecast-runs`: `{client_request_id, store_id, product_ids, origin_date,
-horizon_days?, as_of?, seed?, policy_id?}`. Run headers carry `as_of`, `generated_at`,
+horizon_days?, as_of?, seed?, policy_id?}` (`policy_id` omitted: the active policy). Run headers carry `as_of`, `generated_at`,
 policy, seed, `config_sha256`, `request_sha256`, `content_sha256`, `run_sha256`, code version,
 lock hash, run flags, counts, `data_origin` and `value_kind: "estimated"`. Every stored day has
 all nine quantiles; its `median_base_qty` is the 0.50 quantile, never given alone (I-F5).
 
 **Verify** recomputes the run at its stored `as_of` (later imports do not change the answer,
-I-D11) and returns `result`:
+I-D11) with the policy and configuration stored in the run's own config document, so runs of an
+earlier policy stay verifiable, and returns `result`:
 
 - `match`: the stored record agrees with its own `run_sha256`, and every recomputed input,
   outcome, configuration and output hash equals the stored one.
