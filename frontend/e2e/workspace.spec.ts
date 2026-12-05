@@ -260,7 +260,7 @@ test.describe("demonstration tenant", () => {
     await page.getByRole("tab", { name: /Catalog checks/ }).click();
     await expect(page.getByText("No POS alias").first()).toBeVisible();
     await page.getByRole("tab", { name: /Import values to resolve/ }).click();
-    await expect(page.getByText("POS-2001")).toBeVisible();
+    await expect(page.getByRole("cell", { name: /^POS-2001 in Item Code/ })).toBeVisible();
 
     // Data quality: true zeros, unknown days and a stockout flag are all present and distinct
     await nav(page, "Data Quality").click();

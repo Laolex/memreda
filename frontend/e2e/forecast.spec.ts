@@ -78,7 +78,7 @@ test.describe("forecast explorer", () => {
 
     const result = page.getByRole("region", { name: "Forecast result" });
     await expect(result).toBeVisible({ timeout: 120_000 });
-    await expect(result.getByText("Not stored")).toBeVisible();
+    await expect(result.getByText("Not stored", { exact: true })).toBeVisible();
     await expect(result.getByText(/Synthetic demonstration data/)).toBeVisible();
     await expect(result).toContainText("8 forecast, 4 not forecast, of 12");
 
@@ -88,8 +88,10 @@ test.describe("forecast explorer", () => {
       return result.getByRole("article", { name: `Forecast for ${sku}` });
     };
     const open = async (c: Locator, section: string) => {
-      const details = c.locator("details").filter({ has: page.locator("summary", { hasText: section }) });
-      if ((await details.getAttribute("open")) === null) await details.locator("summary").click();
+      // the section's own summary (sections can contain nested details)
+      const summary = c.locator("summary").filter({ hasText: section }).first();
+      const isOpen = await summary.evaluate((el) => (el.parentElement as HTMLDetailsElement).open);
+      if (!isOpen) await summary.click();
     };
     for (const [sku, code] of [
       ["DEMO-FC-NODEMAND", "no_demand_observed"],
@@ -209,5 +211,14 @@ test.describe("forecast explorer", () => {
     // the forecast names the batch it came from
     await open("Evidence");
     await expect(card.getByText("Read from")).toBeVisible();
+
+    // store the preview as a run, open it, and verify it against the real backend
+    await result.getByRole("button", { name: "Save as forecast run" }).click();
+    await expect(result.getByText(/content hash equals this preview's/)).toBeVisible({ timeout: 60_000 });
+    await result.getByRole("link", { name: /…/ }).first().click();
+    await expect(page.getByRole("heading", { name: "Forecast run" })).toBeVisible();
+    await page.getByRole("button", { name: "Verify this run" }).click();
+    await expect(page.getByTestId("verify-result")).toContainText("Match", { timeout: 60_000 });
+    await expect(page.getByRole("table", { name: "Stored series" })).toContainText("FC-RICE");
   });
 });

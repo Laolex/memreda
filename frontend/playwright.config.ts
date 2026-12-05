@@ -4,7 +4,8 @@ import { defineConfig, devices } from "@playwright/test";
 // development authentication. Nothing is mocked. Run `make db-up` first, and do not run
 // them at the same time as the backend integration tests (both use memreda_test).
 const API_PORT = 8000;
-const WEB_PORT = 5173;
+// Override when another dev server already holds 5173 (MEMREDA_E2E_WEB_PORT=5174 make frontend-e2e).
+const WEB_PORT = Number(process.env.MEMREDA_E2E_WEB_PORT ?? 5173);
 
 export default defineConfig({
   testDir: "e2e",

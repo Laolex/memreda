@@ -307,6 +307,9 @@ function PreviewResult({ preview }: { preview: Preview }) {
           >
             <span className="product-tab-sku">{s.product.sku}</span>
             <span className={`dot dot-${s.outcome === "produced" ? (s.primary.degraded ? "bad" : "good") : "warn"}`}>
+              <span className="dot-mark" aria-hidden="true">
+                ●
+              </span>
               {s.outcome === "produced" ? (s.primary.degraded ? "degraded" : "forecast") : "no forecast"}
             </span>
           </button>

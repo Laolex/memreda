@@ -19,5 +19,5 @@ export default tseslint.config(
       "@typescript-eslint/no-confusing-void-expression": ["error", { ignoreArrowShorthand: true }],
     },
   },
-  { files: ["*.config.{js,ts}", "scripts/**"], ...tseslint.configs.disableTypeChecked },
+  { files: ["*.config.{js,ts}", "scripts/**", "video/**"], ...tseslint.configs.disableTypeChecked },
 );

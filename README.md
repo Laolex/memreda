@@ -104,7 +104,8 @@ make dev-ui                              # http://127.0.0.1:5173, proxies /api
 Sign in by pasting a development token (see above). Frontend checks run in
 `make verify`. Browser tests: `make frontend-e2e` (needs `make db-up`, uses
 the `memreda_test` database, so do not run it while pytest is running; first
-use needs `cd frontend && pnpm exec playwright install chromium`).
+use needs `cd frontend && pnpm exec playwright install chromium`). If another dev server already uses port 5173, run
+`MEMREDA_E2E_WEB_PORT=5174 make frontend-e2e`.
 
 `make help` lists all targets. Pass pytest arguments with `K` (for `-k`) and
 `ARGS`, for example `make test-unit K="config"` or `make test ARGS="-x -vv"`.

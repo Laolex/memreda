@@ -300,10 +300,10 @@ details.evidence .facts { grid-template-columns: max-content 1fr; }
 .product-tab.active, .product-tab.active:hover:not(:disabled) { border-color: var(--accent); background: var(--accent-soft); }
 .product-tab-sku { font-family: var(--mono); font-size: 0.78rem; font-weight: 600; }
 .dot { font-size: 0.72rem; color: var(--muted); }
-.dot::before { content: "●"; margin-right: 0.25rem; }
-.dot-good::before { color: var(--good); }
-.dot-warn::before { color: var(--uncertain); }
-.dot-bad::before { color: var(--bad); }
+.dot-mark { margin-right: 0.25rem; }
+.dot-good .dot-mark { color: var(--good); }
+.dot-warn .dot-mark { color: var(--uncertain); }
+.dot-bad .dot-mark { color: var(--bad); }
 .headline { font-size: 1rem; }
 .headline strong { font-family: var(--mono); }
 .run-details { padding: 0.75rem 1.25rem; }
